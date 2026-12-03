@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Render controls RC-1 to RC-4 and per-config render facts, with `helm template` on the pinned chart. No cluster.
+
+  render-check            print a report; exit 1 if any control fails
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+TB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CHART = os.path.join(TB, ".work", "charts", "eoapi-0.18.1.tgz")
+V = lambda n: os.path.join(TB, "values", n)  # noqa: E731
+
+CONFIGS = {
+    "C0": ["base.yaml"],
+    "C1": ["base.yaml", "gate.yaml"],
+    "C2": ["base.yaml", "proxy.yaml", "proxy-audience.yaml"],
+    "C3": ["base.yaml", "gate.yaml", "proxy.yaml", "proxy-audience.yaml"],
+    "C2-no-aud": ["base.yaml", "proxy.yaml"],
+    "C3-no-aud": ["base.yaml", "gate.yaml", "proxy.yaml"],
+}
+
+
+def render(files, extra=None):
+    args = ["helm", "template", "eoapi", CHART, "-n", "eoapi"]
+    for f in files:
+        args += ["-f", V(f)]
+    tmp = None
+    if extra:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
+        yaml.safe_dump(extra, tmp)
+        tmp.close()
+        args += ["-f", tmp.name]
+    env = dict(os.environ)
+    for k in ("HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"):
+        env.setdefault(k, os.path.join(TB, ".work", "helm", k.split("_")[1].lower()))
+    r = subprocess.run(args, capture_output=True, text=True, env=env)
+    if tmp:
+        os.unlink(tmp.name)
+    if r.returncode:
+        sys.exit(f"helm template failed: {r.stderr}")
+    return [d for d in yaml.safe_load_all(r.stdout) if d]
+
+
+def ingresses(docs):
+    out = {}
+    for d in docs:
+        if d["kind"] == "Ingress":
+            paths = []
+            for rule in d["spec"].get("rules", []):
+                for p in rule["http"]["paths"]:
+                    b = p["backend"]["service"]
+                    paths.append((p["path"], f'{b["name"]}:{b["port"].get("number")}'))
+            out[d["metadata"]["name"]] = {
+                "host": [r.get("host") for r in d["spec"].get("rules", [])],
+                "mw": (d["metadata"].get("annotations") or {}).get("traefik.ingress.kubernetes.io/router.middlewares"),
+                "paths": paths,
+            }
+    return out
+
+
+def deploy(docs, name):
+    for d in docs:
+        if d["kind"] == "Deployment" and d["metadata"]["name"] == name:
+            return d
+    return None
+
+
+def env_of(d):
+    c = d["spec"]["template"]["spec"]["containers"][0]
+    return {e["name"]: e.get("value") for e in c.get("env", [])}
+
+
+def stac_args(docs):
+    d = deploy(docs, "eoapi-stac")
+    c = d["spec"]["template"]["spec"]["containers"][0]
+    return (c.get("command") or []) + (c.get("args") or [])
+
+
+def main():
+    fails = []
+    print("# Render report (helm template, eoapi 0.18.1)\n")
+    for name, files in CONFIGS.items():
+        docs = render(files)
+        ing = ingresses(docs)
+        print(f"## {name}: {' + '.join(files)}")
+        for n, i in sorted(ing.items()):
+            print(f"- Ingress {n} host={i['host']} middlewares={i['mw']}")
+            for p in i["paths"]:
+                print(f"    {p[0]} -> {p[1]}")
+        prox = deploy(docs, "eoapi-stac-auth-proxy")
+        if prox:
+            e = env_of(prox)
+            for k in ("ALLOWED_JWT_AUDIENCES", "DEFAULT_PUBLIC", "OIDC_DISCOVERY_URL", "OIDC_DISCOVERY_INTERNAL_URL",
+                      "UPSTREAM_URL", "OIDC_ISSUER", "ROOT_PATH"):
+                print(f"- proxy env {k} = {e.get(k, '<absent>')!r}")
+            print(f"- proxy image {prox['spec']['template']['spec']['containers'][0]['image']}")
+        else:
+            print("- proxy Deployment: absent")
+        print(f"- stac args: {[a for a in stac_args(docs) if 'root-path' in a]}")
+        print()
+    # RC-1: overrideRootPath "" changes nothing
+    a = render(CONFIGS["C2"])
+    b = render(CONFIGS["C2"], {"stac": {"overrideRootPath": ""}})
+    ra, rb = stac_args(a), stac_args(b)
+    ok = "--root-path=/stac" in " ".join(ra) and a == b
+    print(f"RC-1 overrideRootPath '': root-path in both={'--root-path=/stac' in ' '.join(ra)} and {'--root-path=/stac' in ' '.join(rb)}; renders identical={a == b} -> {'PASS' if ok else 'FAIL'}")
+    fails += [] if ok else ["RC-1"]
+    # RC-2: stac.ingress.enabled false drops /stac
+    c = ingresses(render(CONFIGS["C2"], {"stac": {"ingress": {"enabled": False}}}))
+    allpaths = sorted({p[0] for i in c.values() for p in i["paths"]})
+    main_paths = sorted(p[0] for p in c.get("eoapi-ingress", {}).get("paths", []))
+    ok = "/stac" not in allpaths and main_paths == sorted(["/raster", "/vector", "/"])
+    print(f"RC-2 stac.ingress.enabled=false: eoapi-ingress paths={main_paths}, all paths={allpaths} -> {'PASS' if ok else 'FAIL'}")
+    fails += [] if ok else ["RC-2"]
+    # RC-3: ALLOWED_JWT_AUDIENCES null renders the string "null"
+    e = env_of(deploy(render(CONFIGS["C2"], {"stac-auth-proxy": {"env": {"ALLOWED_JWT_AUDIENCES": None}}}), "eoapi-stac-auth-proxy"))
+    ok = e.get("ALLOWED_JWT_AUDIENCES") == "null"
+    print(f"RC-3 ALLOWED_JWT_AUDIENCES: null -> env value {e.get('ALLOWED_JWT_AUDIENCES', '<absent>')!r} -> {'PASS' if ok else 'FAIL'}")
+    fails += [] if ok else ["RC-3"]
+    # RC-4: no-aud has no env var
+    e = env_of(deploy(render(CONFIGS["C2-no-aud"]), "eoapi-stac-auth-proxy"))
+    ok = "ALLOWED_JWT_AUDIENCES" not in e
+    print(f"RC-4 C2 no-aud: ALLOWED_JWT_AUDIENCES present={'ALLOWED_JWT_AUDIENCES' in e} -> {'PASS' if ok else 'FAIL'}")
+    fails += [] if ok else ["RC-4"]
+    if fails:
+        sys.exit(f"render-check FAILED: {fails}")
+    print("render-check: all controls PASS")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,56 @@
+# Keycloak for the testbed (start-dev, test only). The realm is imported from ConfigMap keycloak-realm
+# (testbed/keycloak/realm.json); passwords come from Secret keycloak-env, generated at `up` into .work/secrets.env.
+# Issuer: http://keycloak.localtest.me:18180/realms/eoapi-test, from the host (NodePort 30180 -> 127.0.0.1:18180)
+# and from pods (CoreDNS rewrite to this Service, port 18180).
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: auth
+spec:
+  type: NodePort
+  selector: {app: keycloak}
+  ports:
+    - {name: http, port: 18180, targetPort: 8080, nodePort: 30180}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: auth
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.2-2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
+          args: [start-dev, --import-realm]
+          env:
+            - {name: KC_HOSTNAME, value: "http://keycloak.localtest.me:18180"}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+          envFrom:
+            - secretRef: {name: keycloak-env}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /realms/eoapi-test/.well-known/openid-configuration, port: 8080}
+            periodSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet: {path: /realms/eoapi-test/.well-known/openid-configuration, port: 8080}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          configMap: {name: keycloak-realm}

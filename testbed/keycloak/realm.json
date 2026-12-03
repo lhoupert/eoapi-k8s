@@ -1,0 +1,244 @@
+{
+  "realm": "eoapi-test",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "verifyEmail": false,
+  "loginWithEmailAllowed": false,
+  "accessTokenLifespan": 900,
+  "defaultSignatureAlgorithm": "RS256",
+  "defaultDefaultClientScopes": [],
+  "defaultOptionalClientScopes": [],
+  "groups": [
+    {"name": "eoapi-users", "path": "/eoapi-users"}
+  ],
+  "roles": {
+    "realm": [
+      {"name": "eoapi-writer", "description": "May obtain the eoapi:write scope"}
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "basic",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "false", "display.on.consent.screen": "false"},
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {"access.token.claim": "true", "introspection.token.claim": "true"}
+        }
+      ]
+    },
+    {
+      "name": "email",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"},
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "email", "claim.name": "email", "jsonType.label": "String",
+            "access.token.claim": "true", "id.token.claim": "true",
+            "userinfo.token.claim": "true", "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "email verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "emailVerified", "claim.name": "email_verified", "jsonType.label": "boolean",
+            "access.token.claim": "true", "id.token.claim": "true",
+            "userinfo.token.claim": "true", "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "eoapi-groups",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "false", "display.on.consent.screen": "false"},
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups", "full.path": "false",
+            "access.token.claim": "true", "id.token.claim": "true",
+            "userinfo.token.claim": "true", "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "eoapi-groups-path",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "false", "display.on.consent.screen": "false"},
+      "protocolMappers": [
+        {
+          "name": "groups-path",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups", "full.path": "true",
+            "access.token.claim": "true", "id.token.claim": "true",
+            "userinfo.token.claim": "true", "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "eoapi-audience",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "false", "display.on.consent.screen": "false"},
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "eoapi-api",
+            "access.token.claim": "true", "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "other-audience",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "false", "display.on.consent.screen": "false"},
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "other-api",
+            "access.token.claim": "true", "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "eoapi:write",
+      "protocol": "openid-connect",
+      "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"}
+    }
+  ],
+  "scopeMappings": [
+    {"clientScope": "eoapi:write", "roles": ["eoapi-writer"]}
+  ],
+  "clients": [
+    {
+      "clientId": "eoapi-api",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "false"},
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "testbed-cli",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "false"},
+      "defaultClientScopes": ["basic", "email", "eoapi-groups", "eoapi-audience"],
+      "optionalClientScopes": ["eoapi:write"]
+    },
+    {
+      "clientId": "other-app",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "false"},
+      "defaultClientScopes": ["basic", "email", "eoapi-groups", "other-audience"],
+      "optionalClientScopes": ["eoapi:write"]
+    },
+    {
+      "clientId": "noaud-app",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "false"},
+      "defaultClientScopes": ["basic", "email", "eoapi-groups"],
+      "optionalClientScopes": ["eoapi:write"]
+    },
+    {
+      "clientId": "other-app-aud",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "false"},
+      "defaultClientScopes": ["basic", "email", "eoapi-groups", "eoapi-audience"],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "path-app",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "false"},
+      "defaultClientScopes": ["basic", "email", "eoapi-groups-path", "eoapi-audience"],
+      "optionalClientScopes": ["eoapi:write"]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice", "enabled": true, "email": "alice@example.org", "emailVerified": true,
+      "firstName": "Alice", "lastName": "Testbed",
+      "groups": ["/eoapi-users"], "realmRoles": ["eoapi-writer"],
+      "credentials": [{"type": "password", "value": "${TB_PW_ALICE}", "temporary": false}]
+    },
+    {
+      "username": "bob", "enabled": true, "email": "bob@example.org", "emailVerified": true,
+      "firstName": "Bob", "lastName": "Testbed",
+      "groups": ["/eoapi-users"],
+      "credentials": [{"type": "password", "value": "${TB_PW_BOB}", "temporary": false}]
+    },
+    {
+      "username": "carol", "enabled": true, "email": "carol@example.org", "emailVerified": true,
+      "firstName": "Carol", "lastName": "Testbed",
+      "credentials": [{"type": "password", "value": "${TB_PW_CAROL}", "temporary": false}]
+    },
+    {
+      "username": "dave", "enabled": true, "email": "dave@example.org", "emailVerified": false,
+      "firstName": "Dave", "lastName": "Testbed",
+      "groups": ["/eoapi-users"],
+      "credentials": [{"type": "password", "value": "${TB_PW_DAVE}", "temporary": false}]
+    }
+  ]
+}

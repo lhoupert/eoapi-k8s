@@ -1,0 +1,4 @@
+# The proxy's audience check (C2, C3). Variant no-aud omits this file; it never sets the key to null.
+stac-auth-proxy:
+  env:
+    ALLOWED_JWT_AUDIENCES: "eoapi-api"

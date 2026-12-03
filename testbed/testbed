@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Testbed for docs/private-api.md: kind + Traefik + eoapi-k8s + oauth2-proxy + Keycloak (+ stac-auth-proxy).
+#
+#   ./testbed up [--config C0|C1|C2|C3] [--variant no-aud]   create or upgrade in place (default C1)
+#   ./testbed smoke                                          quick precheck of the running config
+#   ./testbed suite [--out DIR] [--only ROWS]                precheck, then every row of expected-codes.md
+#   ./testbed down                                           delete the kind cluster
+#
+# Runs docker, kind, kubectl and helm against a private kubeconfig in .work/ (never ~/.kube/config).
+# Every host port is on 127.0.0.1 in 18100-18199. See README.md.
+set -euo pipefail
+source "$(cd "$(dirname "$0")" && pwd)/scripts/lib.sh"
+CHARTS="$W/charts"
+
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+preflight() {
+  (cd "$TB/.." && git check-ignore -q testbed/.work/kubeconfig) || die "testbed/.work/ is not gitignored"
+  python3 "$TB/scripts/page-sync" --check
+  "$TB/scripts/fetch-charts" >/dev/null
+}
+
+hash_of() { cat "$@" | shasum -a 256 | cut -c1-16; }
+
+keycloak() {
+  gen_secrets
+  local want have ready
+  want=$(hash_of "$TB/keycloak/realm.json" "$W/secrets.env" "$TB/manifests/keycloak.yaml")
+  have=$(kc -n auth get deploy keycloak -o jsonpath='{.metadata.annotations.testbed/inputs}' 2>/dev/null || true)
+  ready=$(kc -n auth get deploy keycloak -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+  if [ "$have" = "$want" ] && [ "$ready" = "1" ]; then
+    echo "keycloak: ready, inputs unchanged ($want); not restarted"
+    return 0
+  fi
+  "$TB/scripts/keycloak-up"
+  kc -n auth annotate deploy keycloak --overwrite "testbed/inputs=$want" >/dev/null
+}
+
+oauth2_proxy() {
+  umask 077
+  local cred="$W/oauth2-proxy-creds.env"
+  [ -f "$cred" ] || printf 'client-id=eoapi-api\nclient-secret=unused-no-login-flow\ncookie-secret=%s\n' \
+    "$(openssl rand -base64 32 | head -c 32)" > "$cred"
+  kc -n auth create secret generic oauth2-proxy-creds --from-env-file="$cred" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  hm upgrade --install oauth2-proxy "$CHARTS/oauth2-proxy-10.7.4.tgz" -n auth -f "$TB/values/oauth2-proxy.yaml" --wait --timeout 300s >/dev/null
+  echo "oauth2-proxy: deployed"
+}
+
+echo_manifest() {
+  local mw
+  mw=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["ingress"]["annotations"]["traefik.ingress.kubernetes.io/router.middlewares"])' "$TB/values/gate.yaml")
+  sed "s|__MIDDLEWARES__|$mw|" "$TB/manifests/echo.yaml"
+}
+
+psql_db() { # stdin: SQL
+  local pod
+  pod=$(kc -n eoapi get pod -l postgres-operator.crunchydata.com/role=master -o name)
+  kc -n eoapi exec -i "$pod" -c database -- psql -X -q -d eoapi -v ON_ERROR_STOP=1 -c 'SET ROLE eoapi' -f -
+}
+
+sentinel_ok() { # config -> 0 when anonymous GET /stac/collections shows the config's sentinel
+  local h code proxy
+  h=$(hcurl -s -o /dev/null -D - --max-time 10 "http://eoapi.localtest.me:18101/stac/collections" || true)
+  code=$(printf '%s' "$h" | awk 'NR==1{print $2}')
+  proxy=$(printf '%s' "$h" | tr -d '\r' | awk 'tolower($1)=="server-timing:"' | grep -Eq '(^|[ ,:])proxy;' && echo yes || echo no)
+  case "$1:$code:$proxy" in
+    C0:200:no|C1:401:no|C2:200:yes|C3:401:no) return 0 ;;
+  esac
+  echo "  sentinel: config=$1 got code=$code proxy=$proxy" >&2
+  return 1
+}
+
+cmd_up() {
+  local config=C1 variant=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --config) config="$2"; shift 2 ;;
+      --variant) variant="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  case "$config" in C0|C1|C2|C3) ;; *) die "unknown config $config" ;; esac
+  case "$variant" in ""|no-aud) ;; *) die "unknown variant $variant" ;; esac
+  [ "$variant" = no-aud ] && case "$config" in C2|C3) ;; *) die "variant no-aud applies to C2 and C3 only" ;; esac
+  local gated=no proxy=no
+  case "$config" in C1|C3) gated=yes ;; esac
+  case "$config" in C2|C3) proxy=yes ;; esac
+  local t0; t0=$(date +%s)
+
+  preflight
+  "$TB/scripts/cluster-up"
+  assert_ctx
+  hm upgrade --install traefik "$CHARTS/traefik-43.0.0.tgz" -n traefik --create-namespace -f "$TB/values/traefik.yaml" --wait --timeout 300s >/dev/null
+  echo "traefik: deployed"
+  hm upgrade --install pgo "$CHARTS/pgo-6.0.3.tgz" -n pgo --create-namespace --set disable_check_for_upgrades=true --wait --timeout 300s >/dev/null
+  echo "pgo: deployed"
+  keycloak
+  oauth2_proxy
+
+  kc create namespace eoapi --dry-run=client -o yaml | kc apply -f - >/dev/null
+  [ "$gated" = yes ] && kc apply -f "$TB/manifests/gate.yaml"
+  kc -n eoapi create configmap tb-cog --from-file=tb.tif="$TB/data/tb.tif" --dry-run=client -o yaml | kc apply -f - >/dev/null
+
+  local vals=(-f "$TB/values/base.yaml")
+  [ "$gated" = yes ] && vals+=(-f "$TB/values/gate.yaml")
+  if [ "$proxy" = yes ]; then
+    vals+=(-f "$TB/values/proxy.yaml")
+    [ "$variant" = no-aud ] || vals+=(-f "$TB/values/proxy-audience.yaml")
+  fi
+  # No --wait: the apps wait for the pgstac hook Jobs, which Helm runs only after its own wait.
+  hm upgrade --install eoapi "$CHARTS/eoapi-0.18.1.tgz" -n eoapi "${vals[@]}" --timeout 15m >/dev/null
+  echo "eoapi: upgraded with ${vals[*]//$TB\//}"
+  # rollout status, not condition=Available: Available is already true while an old pod still serves.
+  local d
+  for d in $(kc -n eoapi get deploy -o name); do
+    kc -n eoapi rollout status "$d" --timeout=15m >/dev/null
+  done
+  if [ "$proxy" = no ]; then
+    kc -n eoapi wait --for=delete pod -l app.kubernetes.io/name=stac-auth-proxy --timeout=120s >/dev/null 2>&1 || true
+  fi
+
+  if [ "$gated" = yes ]; then
+    kc apply -f "$TB/manifests/netpol.yaml"
+    echo_manifest | kc apply -f -
+    kc -n eoapi rollout status deploy/tb-echo --timeout=120s >/dev/null
+  else
+    # Only now, after the chart upgrade removed the annotation: no route points at a missing Middleware.
+    echo_manifest | kc delete --ignore-not-found -f - >/dev/null
+    kc delete --ignore-not-found -f "$TB/manifests/netpol.yaml" >/dev/null
+    kc delete --ignore-not-found -f "$TB/manifests/gate.yaml" >/dev/null
+  fi
+
+  psql_db < "$TB/scripts/seed.sql"
+  psql_db < "$TB/scripts/scratch.sql" >/dev/null
+  kc -n eoapi rollout restart deploy/eoapi-vector >/dev/null
+  kc -n eoapi rollout status deploy/eoapi-vector --timeout=300s >/dev/null
+  echo "seed: done"
+
+  local i=0
+  until sentinel_ok "$config"; do
+    i=$((i + 3)); [ "$i" -ge 120 ] && die "readiness sentinel for $config not reached in 120 s"
+    sleep 3
+  done
+  echo "sentinel: $config reached"
+  python3 - "$W/state.json" "$config" "$variant" "$t0" <<'PY'
+import json, sys, time
+f, config, variant, t0 = sys.argv[1], sys.argv[2], sys.argv[3] or None, int(sys.argv[4])
+json.dump({"config": config, "variant": variant, "up_started": t0, "up_seconds": int(time.time()) - t0,
+           "note": "run record only; I-2 compares the cluster with expected-codes.md"}, open(f, "w"), indent=1)
+PY
+  echo "up: $config${variant:+ ($variant)} ready in $(( $(date +%s) - t0 )) s"
+}
+
+cmd_smoke() {
+  assert_ctx
+  python3 "$TB/scripts/suite.py" --smoke "$@"
+}
+
+cmd_suite() {
+  assert_ctx
+  python3 "$TB/scripts/suite.py" "$@"
+}
+
+cmd_down() {
+  case "$CLUSTER" in authspike-tb*) ;; *) die "refusing: $CLUSTER" ;; esac
+  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+    kind delete cluster --name "$CLUSTER" --kubeconfig "$KCFG"
+  else
+    echo "cluster $CLUSTER absent"
+  fi
+  rm -f "$W/state.json"
+}
+
+case "${1:-}" in
+  up) shift; cmd_up "$@" ;;
+  smoke) shift; cmd_smoke "$@" ;;
+  suite) shift; cmd_suite "$@" ;;
+  down) shift; cmd_down "$@" ;;
+  *) usage ;;
+esac

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Deploy Keycloak in ns auth with the realm imported from testbed/keycloak/realm.json.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+gen_secrets
+assert_ctx
+kc create namespace auth --dry-run=client -o yaml | kc apply -f -
+# Secret and ConfigMap from files: values never appear on a command line.
+kc -n auth create secret generic keycloak-env --from-env-file="$W/secrets.env" --dry-run=client -o yaml | kc apply -f - >/dev/null
+kc -n auth create configmap keycloak-realm --from-file=realm.json="$TB/keycloak/realm.json" --dry-run=client -o yaml | kc apply -f -
+kc apply -f "$TB/manifests/keycloak.yaml"
+# A changed realm or secret needs a fresh import (start-dev keeps no state across restarts).
+old_pods=$(kc -n auth get pods -l app=keycloak -o name)
+kc -n auth rollout restart deployment/keycloak
+kc -n auth rollout status deployment/keycloak --timeout=360s
+# Until the old pod is gone it can still answer through the NodePort while shutting down (empty reply).
+[ -z "$old_pods" ] || kc -n auth wait --for=delete $old_pods --timeout=120s
+hcurl -f "$ISSUER/.well-known/openid-configuration" | python3 -c 'import json,sys; print("host issuer:", json.load(sys.stdin)["issuer"])'
