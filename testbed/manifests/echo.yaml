@@ -1,0 +1,55 @@
+# Testbed-only echo backend (row X-1): returns the Authorization header it received, so the suite can
+# check that the gate passes it on unchanged. The Ingress copies the router.middlewares annotation from
+# values/gate.yaml at apply time (`./testbed up` replaces __MIDDLEWARES__). Gated configs only.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: tb-echo, namespace: eoapi}
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      default_type text/plain;
+      location / { return 200 $http_authorization; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tb-echo, namespace: eoapi}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: tb-echo}}
+  template:
+    metadata: {labels: {app: tb-echo}}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+          volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+      volumes: [{name: conf, configMap: {name: tb-echo}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tb-echo, namespace: eoapi}
+spec:
+  selector: {app: tb-echo}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tb-echo
+  namespace: eoapi
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: __MIDDLEWARES__
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: eoapi.localtest.me
+      http:
+        paths:
+          - path: /tb-echo
+            pathType: Prefix
+            backend: {service: {name: tb-echo, port: {number: 8080}}}

@@ -1,0 +1,28 @@
+# stac-auth-proxy on /stac (C2, C3). With the proxy enabled and stac.ingress.enabled true (the chart
+# default), the chart routes /stac to the proxy. The proxy's own Ingress stays off.
+stac:
+  ingress:
+    enabled: true
+stac-auth-proxy:
+  enabled: true
+  image:
+    tag: "v1.4.0@sha256:65e367a6bfb2f148a44d5688b82d24f055b2f3cd95979824fe2ae31512a84889"
+  ingress:
+    enabled: false
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  env:
+    UPSTREAM_URL: "http://eoapi-stac:8080"
+    OIDC_DISCOVERY_URL: "http://keycloak.localtest.me:18180/realms/eoapi-test/.well-known/openid-configuration"
+    OIDC_DISCOVERY_INTERNAL_URL: "http://keycloak.auth.svc.cluster.local:18180/realms/eoapi-test/.well-known/openid-configuration"
+    DEFAULT_PUBLIC: "true"
+    # Every write operation needs the eoapi:write scope.
+    PRIVATE_ENDPOINTS: |
+      {
+        "^/collections$": [["POST", "eoapi:write"]],
+        "^/collections/([^/]+)$": [["PUT", "eoapi:write"], ["PATCH", "eoapi:write"], ["DELETE", "eoapi:write"]],
+        "^/collections/([^/]+)/items$": [["POST", "eoapi:write"]],
+        "^/collections/([^/]+)/items/([^/]+)$": [["PUT", "eoapi:write"], ["PATCH", "eoapi:write"], ["DELETE", "eoapi:write"]],
+        "^/collections/([^/]+)/bulk_items$": [["POST", "eoapi:write"]]
+      }

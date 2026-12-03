@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Create the kind cluster with a private kubeconfig, then apply the CoreDNS Corefile.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+cd "$TB/.."
+git check-ignore -q testbed/.work/kubeconfig || die "testbed/.work/ is not gitignored"
+mkdir -p "$W"
+if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+  echo "cluster $CLUSTER exists"
+else
+  ports_free
+  # --kubeconfig keeps kind away from ~/.kube/config.
+  kind create cluster --name "$CLUSTER" --config "$TB/kind.yaml" --kubeconfig "$KCFG" --wait 120s
+fi
+chmod 600 "$KCFG"
+assert_ctx
+kc apply -f "$TB/manifests/coredns.yaml"
+kc -n kube-system rollout restart deployment/coredns
+kc -n kube-system rollout status deployment/coredns --timeout=120s

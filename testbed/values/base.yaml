@@ -1,0 +1,44 @@
+# Testbed base values for every config (C0-C3), on the published eoapi 0.18.1 chart.
+# Chart defaults otherwise. Images by digest (versions.md); kind sizing; one worker per app.
+ingress:
+  className: traefik
+  host: eoapi.localtest.me
+postgrescluster:
+  instances:
+    - name: eoapi
+      replicas: 1
+      dataVolumeClaimSpec:
+        accessModes: ["ReadWriteOnce"]
+        resources: {requests: {storage: 2Gi}}
+      resources:
+        requests: {cpu: 100m, memory: 512Mi}
+        limits: {cpu: "1", memory: 1Gi}
+pgstacBootstrap:
+  settings:
+    loadSamples: true
+  waitImage: {digest: "sha256:06c6e028a77b54849182acb93e77f91f6312db02c6232e053212add91309349a"}
+stac:
+  image: {digest: "sha256:08fc16f6d536d36d8b07fe031275794ca04d07db942e0d08ac30bd14f7eb010b"}
+  settings:
+    envVars:
+      WEB_CONCURRENCY: "1"
+      ENABLE_TRANSACTIONS_EXTENSIONS: "true"   # testbed: the write rows need the transactions extension
+raster:
+  image: {digest: "sha256:047f4e85140c101d5b2c7900973f1d4a62073f55ca947b81edd32f2cacb2f8a6"}
+  settings:
+    envVars: {WEB_CONCURRENCY: "1"}
+    extraVolumes: [{name: cog, configMap: {name: tb-cog}}]   # synthetic COG at /data/tb.tif
+    extraVolumeMounts: [{name: cog, mountPath: /data, readOnly: true}]
+vector:
+  image: {digest: "sha256:30b88f2a6b73317b7221da2eadbbf4bc44cdfc6f0db1d106fbc72264fa9fc1db"}
+  settings:
+    envVars:
+      WEB_CONCURRENCY: "1"
+      TIPG_DEBUG: "False"
+browser:
+  # linux/amd64 manifest of 5.2.1 (no arm64 build; runs under emulation on Apple silicon)
+  image: {digest: "sha256:1be2ca61abd8aa9f212c4ad9c7ba22e1d5e4cac22339fe5c78b0c3c4746c4321"}
+docServer:
+  image: {digest: "sha256:fb5a2e7312fbeb24915eae41ed734b0ad0dcb1d58c25fd02087a09f548905c7c"}
+testing:
+  mockOidcServer: {enabled: false}

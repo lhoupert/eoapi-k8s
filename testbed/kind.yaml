@@ -1,0 +1,14 @@
+# kind cluster for the testbed. Every host port is on 127.0.0.1 in 18100-18199.
+# The cluster name comes from `kind create cluster --name` (scripts/cluster-up).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: "127.0.0.1"
+  apiServerPort: 18160
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5
+    extraPortMappings:
+      - {containerPort: 80, hostPort: 18101, listenAddress: "127.0.0.1", protocol: TCP}     # Traefik web
+      - {containerPort: 443, hostPort: 18143, listenAddress: "127.0.0.1", protocol: TCP}    # Traefik websecure
+      - {containerPort: 30180, hostPort: 18180, listenAddress: "127.0.0.1", protocol: TCP}  # Keycloak NodePort
