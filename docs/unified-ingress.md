@@ -44,7 +44,7 @@ ingress:
   rootPath: ""        # Root path for doc server
   host: ""            # Single host (or use hosts array)
   hosts: []           # Multiple hosts (takes precedence over host)
-  annotations: {}     # Custom annotations (chart owns rewrite-target/use-regex/router.middlewares)
+  annotations: {}     # Custom annotations (chart owns rewrite-target/use-regex; router.middlewares is prepended)
   tls:
     enabled: false
     secretName: eoapi-tls
@@ -123,11 +123,13 @@ ingress:
 ```
 
 If you set the same annotation via `ingress.annotations`, it overrides `ingress.entrypoints`
-because user annotations are rendered after the chart defaults. Only path-rewrite annotations
+because user annotations are rendered after the chart defaults. The NGINX path-rewrite annotations
 are chart-owned and always win over `ingress.annotations`:
-`nginx.ingress.kubernetes.io/rewrite-target`, `nginx.ingress.kubernetes.io/use-regex`, and
-`traefik.ingress.kubernetes.io/router.middlewares`. Setting those keys in `ingress.annotations`
-has no effect.
+`nginx.ingress.kubernetes.io/rewrite-target` and `nginx.ingress.kubernetes.io/use-regex`.
+`traefik.ingress.kubernetes.io/router.middlewares` from `ingress.annotations` is prepended to the
+chart's strip-prefix middleware.
+
+To require a bearer token on every route with Traefik, see [Private API with ForwardAuth](./private-api.md).
 
 ### Path Handling Details
 
