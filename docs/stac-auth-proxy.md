@@ -18,7 +18,7 @@ STAC Auth Proxy integration allows the STAC service to be accessible only throug
 
 ### 1. Configure eoAPI-K8S
 
-Disable external STAC ingress and configure root path:
+Keep the STAC ingress enabled: with the proxy enabled, the chart routes `/stac` to the proxy instead of the STAC service.
 
 ```yaml
 # values.yaml for eoapi-k8s
@@ -26,7 +26,7 @@ stac:
   enabled: true
   overrideRootPath: ""  # No --root-path argument (proxy handles prefix)
   ingress:
-    enabled: false  # Required: prevents unauthenticated direct access
+    enabled: true  # Default. false removes /stac from the Ingress
 
 # Other services remain externally accessible
 raster:
