@@ -17,9 +17,9 @@ Sizing: Keycloak requests 250m / 768Mi, limit 1Gi; stac-auth-proxy requests 100m
 
 ## Isolation
 
-- Cluster `authspike-tb1` by default (`TB_CLUSTER=authspike-tb…` picks another). `./testbed` exports `KUBECONFIG=.work/kubeconfig` and `HELM_CACHE_HOME`, `HELM_CONFIG_HOME`, `HELM_DATA_HOME` under `.work/`, and still passes `--kubeconfig` explicitly. Before every kubectl or helm batch, a guard checks that the context is `kind-<cluster>` and the API server is `https://127.0.0.1:18160`.
+- Cluster `authspike-tb1`. The caller exports `KUBECONFIG=<task folder>/kube/authspike-tb1.yaml` (outside the repo); the scripts stop on any other path. `./testbed` exports `HELM_CACHE_HOME`, `HELM_CONFIG_HOME`, `HELM_DATA_HOME` under `.work/`. Every kubectl and helm call passes the literal context `kind-authspike-tb1`, and before every batch a guard checks that the current context is `kind-authspike-tb1` and the API server is `https://127.0.0.1:18160`.
 - Charts are fetched with `--repo` or as OCI references. No `helm repo add`.
-- `testbed/.gitignore` ignores `.work/`. `up` refuses to start unless `git check-ignore -q testbed/.work/kubeconfig` succeeds.
+- `testbed/.gitignore` ignores `.work/`. `up` refuses to start unless `git check-ignore -q testbed/.work/secrets.env` succeeds.
 - The whole `./testbed` entry runs as one unsandboxed command (docker, kind, kubectl, helm and host-side HTTP to localhost). The README says so.
 
 Host ports, all on 127.0.0.1:
@@ -132,7 +132,7 @@ The gate manifests (Middlewares `auth`, `edge`, `refuse`, IngressRoute `refuse-b
 9. Readiness poll: anonymous GET `/stac/collections` until it shows the config's sentinel (C0: 200 without the proxy marker; C1: 401 G; C2: 200 with the proxy marker; C3: 401 G), at most 120 s. Then I-2.
 10. Write `.work/state.json` as a run record only (versions, timings, hashes).
 
-`./testbed down` asserts the `authspike-tb` prefix, runs `kind delete cluster --name <cluster> --kubeconfig .work/kubeconfig`, exits 0 if the cluster is absent, and clears `state.json`. A release left `failed` is recovered by the next `up` (upgrade), never by deleting other objects.
+`./testbed down` runs `kind delete cluster --name authspike-tb1` against `$KUBECONFIG`, exits 0 if the cluster is absent, and clears `state.json`. A release left `failed` is recovered by the next `up` (upgrade), never by deleting other objects.
 
 `./testbed smoke`: ports, pinned resolution, clock skew, Keycloak discovery from the host, one anonymous request per route. It fails with a clear message.
 

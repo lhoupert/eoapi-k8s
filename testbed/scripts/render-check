@@ -11,7 +11,7 @@ import tempfile
 import yaml
 
 TB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CHART = os.path.join(TB, ".work", "charts", "eoapi-0.18.1.tgz")
+CHART = os.path.join(TB, "..", "charts", "eoapi")  # develop chart source (subcharts: scripts/fetch-charts)
 V = lambda n: os.path.join(TB, "values", n)  # noqa: E731
 
 CONFIGS = {
@@ -82,7 +82,7 @@ def stac_args(docs):
 
 def main():
     fails = []
-    print("# Render report (helm template, eoapi 0.18.1)\n")
+    print("# Render report (helm template, eoapi develop chart source)\n")
     for name, files in CONFIGS.items():
         docs = render(files)
         ing = ingresses(docs)

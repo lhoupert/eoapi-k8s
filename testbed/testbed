@@ -6,7 +6,7 @@
 #   ./testbed suite [--out DIR] [--only ROWS]                precheck, then every row of expected-codes.md
 #   ./testbed down                                           delete the kind cluster
 #
-# Runs docker, kind, kubectl and helm against a private kubeconfig in .work/ (never ~/.kube/config).
+# Runs docker, kind, kubectl and helm against $KUBECONFIG, which must be <task folder>/kube/authspike-tb1.yaml (never ~/.kube/config).
 # Every host port is on 127.0.0.1 in 18100-18199. See README.md.
 set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/scripts/lib.sh"
@@ -15,7 +15,7 @@ CHARTS="$W/charts"
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 preflight() {
-  (cd "$TB/.." && git check-ignore -q testbed/.work/kubeconfig) || die "testbed/.work/ is not gitignored"
+  (cd "$TB/.." && git check-ignore -q testbed/.work/secrets.env) || die "testbed/.work/ is not gitignored"
   python3 "$TB/scripts/page-sync" --check
   "$TB/scripts/fetch-charts" >/dev/null
 }
@@ -54,8 +54,8 @@ echo_manifest() {
 
 psql_db() { # stdin: SQL
   local pod
-  pod=$(kc -n eoapi get pod -l postgres-operator.crunchydata.com/role=master -o name)
-  kc -n eoapi exec -i "$pod" -c database -- psql -X -q -d eoapi -v ON_ERROR_STOP=1 -c 'SET ROLE eoapi' -f -
+  pod=$(kc -n eoapi get pod -l cnpg.io/cluster=eoapi-db,cnpg.io/instanceRole=primary -o name)
+  kc -n eoapi exec -i "$pod" -c postgres -- psql -X -q -d eoapi -v ON_ERROR_STOP=1 -c 'SET ROLE eoapi' -f -
 }
 
 sentinel_ok() { # config -> 0 when anonymous GET /stac/collections shows the config's sentinel
@@ -90,10 +90,11 @@ cmd_up() {
   preflight
   "$TB/scripts/cluster-up"
   assert_ctx
-  hm upgrade --install traefik "$CHARTS/traefik-43.0.0.tgz" -n traefik --create-namespace -f "$TB/values/traefik.yaml" --wait --timeout 300s >/dev/null
+  # Upstream's recommended values (docs/traefik-values.yaml), then the testbed's kind ports on top.
+  hm upgrade --install traefik "$CHARTS/traefik-42.4.1.tgz" -n traefik --create-namespace -f "$TB/../docs/traefik-values.yaml" -f "$TB/values/traefik.yaml" --wait --timeout 300s >/dev/null
   echo "traefik: deployed"
-  hm upgrade --install pgo "$CHARTS/pgo-6.0.3.tgz" -n pgo --create-namespace --set disable_check_for_upgrades=true --wait --timeout 300s >/dev/null
-  echo "pgo: deployed"
+  hm upgrade --install cnpg "$CHARTS/cloudnative-pg-0.29.2.tgz" -n cnpg-system --create-namespace --wait --timeout 300s >/dev/null
+  echo "cnpg: deployed"
   keycloak
   oauth2_proxy
 
@@ -108,7 +109,7 @@ cmd_up() {
     [ "$variant" = no-aud ] || vals+=(-f "$TB/values/proxy-audience.yaml")
   fi
   # No --wait: the apps wait for the pgstac hook Jobs, which Helm runs only after its own wait.
-  hm upgrade --install eoapi "$CHARTS/eoapi-0.18.1.tgz" -n eoapi "${vals[@]}" --timeout 15m >/dev/null
+  hm upgrade --install eoapi "$TB/../charts/eoapi" -n eoapi "${vals[@]}" --timeout 15m >/dev/null
   echo "eoapi: upgraded with ${vals[*]//$TB\//}"
   # rollout status, not condition=Available: Available is already true while an old pod still serves.
   local d
@@ -164,7 +165,7 @@ cmd_suite() {
 cmd_down() {
   case "$CLUSTER" in authspike-tb*) ;; *) die "refusing: $CLUSTER" ;; esac
   if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-    kind delete cluster --name "$CLUSTER" --kubeconfig "$KCFG"
+    kind delete cluster --name authspike-tb1
   else
     echo "cluster $CLUSTER absent"
   fi

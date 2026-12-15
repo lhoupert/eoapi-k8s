@@ -32,9 +32,11 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: E402
 
 TB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = os.path.join(TB, ".work")
-CLUSTER = os.environ.get("TB_CLUSTER", "authspike-tb1")
-CTX = f"kind-{CLUSTER}"
-KCFG = os.path.join(W, "kubeconfig")
+CLUSTER = "authspike-tb1"
+CTX = "kind-authspike-tb1"
+KCFG = os.environ.get("KUBECONFIG", "")
+if not KCFG.endswith("/kube/authspike-tb1.yaml"):
+    sys.exit("STOP: export KUBECONFIG=<task folder>/kube/authspike-tb1.yaml first")
 NODE = f"{CLUSTER}-control-plane"
 HOST = "eoapi.localtest.me"
 ISSUER = kcprobe.ISSUER
@@ -76,7 +78,7 @@ class Stop(Exception):
 
 # ---------------------------------------------------------------- kube, psql, docker
 def kc(*args, stdin=None, check=True, timeout=180):
-    r = subprocess.run(["kubectl", "--kubeconfig", KCFG, "--context", CTX, *args], input=stdin,
+    r = subprocess.run(["kubectl", "--context", "kind-authspike-tb1", *args], input=stdin,
                        capture_output=True, text=True, timeout=timeout)
     if check and r.returncode:
         raise RuntimeError(f"kubectl {' '.join(args[:4])}: {r.stderr.strip()[:300]}")
@@ -88,10 +90,10 @@ def kjson(*args):
 
 
 def assert_ctx():
-    c = subprocess.run(["kubectl", "--kubeconfig", KCFG, "config", "current-context"], capture_output=True, text=True).stdout.strip()
+    c = subprocess.run(["kubectl", "config", "current-context"], capture_output=True, text=True).stdout.strip()
     if c != CTX or not c.startswith("kind-authspike-tb"):
         raise Stop(f"context is {c!r}, not {CTX}")
-    s = subprocess.run(["kubectl", "--kubeconfig", KCFG, "config", "view", "--minify", "-o",
+    s = subprocess.run(["kubectl", "config", "view", "--minify", "-o",
                         "jsonpath={.clusters[0].cluster.server}"], capture_output=True, text=True).stdout.strip()
     if s != "https://127.0.0.1:18160":
         raise Stop(f"API server {s!r}")
@@ -103,8 +105,8 @@ _pgpod = None
 def psql(sql):
     global _pgpod
     if not _pgpod:
-        _pgpod = kc("-n", "eoapi", "get", "pod", "-l", "postgres-operator.crunchydata.com/role=master", "-o", "name").stdout.strip()
-    r = kc("-n", "eoapi", "exec", "-i", _pgpod, "-c", "database", "--", "psql", "-X", "-q", "-At", "-d", "eoapi",
+        _pgpod = kc("-n", "eoapi", "get", "pod", "-l", "cnpg.io/cluster=eoapi-db,cnpg.io/instanceRole=primary", "-o", "name").stdout.strip()
+    r = kc("-n", "eoapi", "exec", "-i", _pgpod, "-c", "postgres", "--", "psql", "-X", "-q", "-At", "-d", "eoapi",
            "-v", "ON_ERROR_STOP=1", "-f", "-", stdin="SET ROLE eoapi;\n" + sql)
     return r.stdout.strip()
 

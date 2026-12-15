@@ -36,7 +36,7 @@ The gate files (`values/oauth2-proxy.yaml`, `values/gate.yaml`, `manifests/gate.
 
 ## Isolation
 
-- One cluster, `authspike-tb1` (override with `TB_CLUSTER=authspike-tb…`), with its own kubeconfig in `.work/`. Every kubectl and helm call checks the context and API server first. `~/.kube/config` is never read or written.
+- One cluster, `authspike-tb1`. Its kubeconfig lives outside the repo: every command starts with `export KUBECONFIG=<task folder>/kube/authspike-tb1.yaml;`, and the scripts stop if it is unset or named otherwise. Every kubectl and helm call passes the literal context `kind-authspike-tb1` and checks the context and API server first. `~/.kube/config` is never read or written.
 - Host ports, all on 127.0.0.1: 18101 (Traefik web), 18143 (websecure), 18160 (API server), 18180 (Keycloak).
 - Passwords are generated at `up` into `.work/secrets.env` (mode 600). Tokens stay in memory; reports show claims and sha256 prefixes only.
 - `.work/` is gitignored. `up` stops if it is not.

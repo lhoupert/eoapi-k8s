@@ -3,14 +3,14 @@
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 cd "$TB/.."
-git check-ignore -q testbed/.work/kubeconfig || die "testbed/.work/ is not gitignored"
-mkdir -p "$W"
+git check-ignore -q testbed/.work/secrets.env || die "testbed/.work/ is not gitignored"
+mkdir -p "$W" "$(dirname "$KCFG")"
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   echo "cluster $CLUSTER exists"
 else
   ports_free
-  # --kubeconfig keeps kind away from ~/.kube/config.
-  kind create cluster --name "$CLUSTER" --config "$TB/kind.yaml" --kubeconfig "$KCFG" --wait 120s
+  # kind writes the kubeconfig to $KUBECONFIG (the task folder), never ~/.kube/config.
+  kind create cluster --name authspike-tb1 --config "$TB/kind.yaml" --wait 120s
 fi
 chmod 600 "$KCFG"
 assert_ctx
