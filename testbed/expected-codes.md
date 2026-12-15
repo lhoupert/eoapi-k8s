@@ -13,7 +13,9 @@ These expectations were fixed before any run. The suite compares each run agains
 | C2 | stac-auth-proxy only |
 | C3 | Gate plus stac-auth-proxy |
 
-`no-aud` is a variant of C2 and C3 without `proxy-audience.yaml`.
+`no-aud` is a variant of C2 and C3 without `proxy-audience.yaml`. `ep` is a variant of C1 and C3 that also gates the `websecure` entrypoint (`values/traefik-ep.yaml`, the page's list) and sets `ingress.entrypoints: websecure`.
+
+**Ports.** Traefik runs with the page's `docs/traefik-values.yaml`, so `web` (18101) answers every request with the HTTPS redirect and never reaches a router's middlewares. Every row runs on `websecure` (18143, `-k`, pinned resolution) unless it names 18101; rows on 18101 test only the redirect.
 
 **Who answers**
 
@@ -98,9 +100,11 @@ I-2 compares the live cluster with this table, after the readiness poll and befo
 | `router.middlewares` annotation on the chart Ingress(es) | absent | the page's value | absent | the page's value |
 | Echo Ingress `tb-echo` (same annotation) | absent | present | absent | present |
 | Middlewares `auth`, `edge`, `refuse` | absent | present | absent | present |
+| The page's NetworkPolicies `default-deny-ingress`, `allow-traefik-same-ns-cnpg` | absent | present | absent | present |
+| CloudNativePG Cluster `eoapi-db`: condition Ready True | yes | yes | yes | yes |
+| Traefik args: `web` redirects to `websecure`; `websecure` middlewares exactly `hsts@file` (variant `ep`: `hsts@file,eoapi-auth@kubernetescrd,eoapi-edge@kubernetescrd`) | yes | yes | yes | yes |
 | IngressRoute `refuse-basic` | absent | present | absent | present |
 | Middleware `auth` has no `authResponseHeaders` | n/a | yes | n/a | yes |
-| The page's NetworkPolicies `default-deny-ingress`, `allow-traefik-same-ns-pgo` | absent | present | absent | present |
 | Proxy Deployment, 1 ready replica | absent | absent | present | present |
 | Proxy env `ALLOWED_JWT_AUDIENCES` | n/a | n/a | `eoapi-api` (variant `no-aud`: **absent**) | `eoapi-api` (variant `no-aud`: **absent**) |
 | Proxy env `DEFAULT_PUBLIC` | n/a | n/a | `true` | `true` |
@@ -157,8 +161,9 @@ A setting is called "required" on the page only where a control shows the failur
 
 | Row | Request | C0 | C1 | C2 | C3 | Needs |
 |---|---|---|---|---|---|---|
-| A-1 | GET five routes on `web` (18101) | 200 ×5 A [p] | 401 ×5 G [p] | 200 ×5; `/stac` via P [s] | 401 ×5 G [f] | – |
-| A-1s | GET five routes on `websecure` (18143, `-k`, pinned resolution) | n/a | 401 ×5 G [f] | n/a | 401 ×5 G [f] | – |
+| A-1 | GET five routes on `websecure` (18143) | 200 ×5 A [p] | 401 ×5 G [p] | 200 ×5; `/stac` via P [s] | 401 ×5 G [f] | – |
+| A-1r | GET five routes on `web` (18101) | 301 ×5, `Location` starts `https://eoapi.localtest.me/` [f] | same | same | same | – |
+| A-1p | On `web` (18101): the A-2 write, and HEAD `/stac/collections` | 308 each, database unchanged [f] | same | same | same | – |
 | A-2 | Write | 201 A [f] | 401 G [p] | 401 P [s] | 401 G [f] | – |
 | A-3 | Each write op | recorded, no expectation | 401 G each [p] | 401 P each; never 2xx [s] | 401 G each [f] | – |
 | A-4 | OPTIONS `/stac/collections` and `/raster/healthz`, `Origin: https://client.example.org`, `Access-Control-Request-Method: POST`, no token | 2xx, no data in body [f] | 401 G [p] | 2xx, no data in body [s/f] | 401 G [f] | – |
@@ -193,7 +198,8 @@ W-7 path variants of `/stac/collections/testbed-writes/items`: trailing slash (`
 | R-4 | K-other (`aud == other-api`), `/stac/collections` and `/raster/healthz` | n/a | 403 G ×2 [p] | 401 P; 200 (raster ungated) [s] | 403 G ×2 [f] |
 | R-5 | K-id, `/stac/collections` | n/a | 403 G [p] | 401 P [s] | 403 G [f] |
 | R-6 | K-otheraud (second client with the audience mapper), `/stac/collections` | n/a | 200 [f] | 200 [s] | 200 [f] |
-| R-7 | K-alice sent as `Basic base64(<jwt>:)`, `/stac/collections`, on 18101 and on 18143 | 200 A [f] | 403 G ×2 [p, 18101] | 401 P [s] | 403 G ×2 [f] |
+| R-7 | K-alice sent as `Basic base64(<jwt>:)`, `/stac/collections`, on 18143 | 200 A [f] | 403 G [p] | 401 P [s] | 403 G [f] |
+| R-7r | Same on 18101 | 301 | 301 | 301 | 301 [f] |
 | R-8 | K-noaud (no `aud`), `/stac/collections` | n/a | 403 G [f] | 401 P [s] | 403 G [f] |
 | R-9 | K-path (`groups` in path form), `/stac/collections` | n/a | 401 G (as R-2) [f] | 200 [s] | 401 G [f] |
 
@@ -219,9 +225,22 @@ C0 and C1: n/a.
 | X-2 | Links on the 443 path. From the kind node: `curl -k --resolve eoapi.localtest.me:443:127.0.0.1`, token on stdin, anonymous on C0/C2 and K-alice on C1/C3. Paths: `/stac/`, `/stac/collections`, `/stac/collections/public-demo/items`, `/stac/search?collections=public-demo`, `/raster/collections/public-demo/WebMercatorQuad/tilejson.json?assets=data`, `/vector/collections`. (a) Every absolute href starts with `https://eoapi.localtest.me/`. (b) Every STAC href has exactly one `/stac` prefix (starts with `/stac/`, never `/stac/stac`, never bare `/collections`). (c) Each distinct STAC href (at most 50) is fetched with the same token: 200 | 0 off-origin; (b), (c) hold [f] | 0 off-origin [p]; (b), (c) hold [f] | same [f] | same [f] | KC (C1, C3) |
 | X-3 | Fail closed. The page's block: oauth2-proxy scaled to 0 and the pod deleted, then K-alice GET `/stac/collections`. Restore runs in a `finally` block | n/a | 500 or 000, never 2xx [p] | n/a | 500 or 000, never 2xx [f] | KC |
 | X-3 | Same, after restore (oauth2-proxy ready replica back to 1) | n/a | 200 within 5 s | n/a | 200 within 5 s | KC |
-| X-4 | NetworkPolicy. A pod in ns `probe` first resolves each Service name (must resolve), then calls the stac, raster, vector and pgbouncer Services, plus the proxy Service on C3, with `--connect-timeout 5` | n/a | curl exit 28 (connect timeout) each [p] | n/a | exit 28 each, including the proxy [f] | – |
-| X-4 | Positive control: the same image in ns `eoapi` (allowed by `allow-traefik-same-ns-pgo`) calls the STAC Service at `/_mgmt/ping` | n/a | 200 | n/a | 200 | – |
-| X-4 | Same `probe` pod via Traefik | n/a | 401 G | n/a | 401 G | – |
+| X-4 | NetworkPolicy. A pod in ns `probe` first resolves each Service name (must resolve), then calls the stac, raster, vector Services and the database Service `eoapi-db-rw` (5432), plus the proxy Service on C3, with `--connect-timeout 5` | n/a | curl exit 28 (connect timeout) each [p] | n/a | exit 28 each, including the proxy [f] | – |
+| X-4 | Positive control: the same image in ns `eoapi` (allowed by `allow-traefik-same-ns-cnpg`) calls the STAC Service at `/_mgmt/ping` | n/a | 200 | n/a | 200 | – |
+| X-4 | Same `probe` pod via Traefik's `websecure` Service port (443, `-k`) | n/a | 401 G | n/a | 401 G | – |
+| X-5 | CloudNativePG under the NetworkPolicy: at the end of the suite, at least 300 s after the policy was applied, Cluster `eoapi-db` condition Ready True and the operator's last status poll of the instance newer than the policy | n/a | yes [f] | n/a | yes [f] | – |
+| H-1 | HSTS: anonymous GET `/stac/collections` on 18143 carries `Strict-Transport-Security: max-age=31536000; includeSubDomains` | 200 A with it | 401 G with it [f] | 200 with it | 401 G with it [f] | – |
+
+## Entrypoint gate (variant `ep`, C1 and C3)
+
+Every row above keeps its expected cell. Plus:
+
+| Row | Request | C1 `ep` | C3 `ep` |
+|---|---|---|---|
+| E-1 | Ingress `tb-open` (class traefik, host `eoapi.localtest.me`, path `/tb-open`, backend `tb-echo`, **no** middlewares annotation): anonymous GET on 18143 | 401 G [f] | 401 G [f] |
+| E-2 | Same with K-alice | 200 [f] | 200 [f] |
+| E-3 | Same anonymous GET on 18101 | 301 [f] | 301 [f] |
+| E-4 | oauth2-proxy `/oauth2/auth` log lines for one K-alice GET `/stac/collections` | 2 (entrypoint + annotation; inferred from Traefik's middleware aggregation) [f] | 2 [f] |
 
 ## Forged tokens on C3 against Keycloak (KC)
 
@@ -263,3 +282,16 @@ Each token is sent on GET `/stac/collections` and on the A-2 write, inside a K-a
   - Live, C2: anonymous `POST /stac/collections/testbed-writes/items` answered `401`, `Content-Type: application/json`, body `{"detail": "Not authenticated"}`, `Www-Authenticate: Bearer`, no `Server-Timing`; the `/stac/collections` preflight answered `200` with the proxy's CORS headers and no `Server-Timing`; the anonymous `GET /stac/collections` answered `200` with `Server-Timing: upstream…, proxy…`. Live, C3: the same write is refused by the gate with `401`, `Content-Type: text/plain; charset=utf-8`, a 13-byte body and no `WWW-Authenticate`.
   - Effect under the old rule: every P cell and the C2 `/stac` preflight failed on the marker alone, with the expected status (38 rows on C2, 13 on C3, 3 per `no-aud` variant), on two clusters.
   - Sensitivity: the new P check was run against a gate refusal on C3 (the suite told it ran C2, row A-2: expected `401 P`, observed `401 G`) and failed on the layer alone.
+- 2026-12-15, rebase onto eoapi-k8s `develop` (before any run on it). The setup changed, so these cells changed with it:
+  - Traefik now installs with the page's `docs/traefik-values.yaml` (chart 42.4.1), which redirects all of `web` to HTTPS (Traefik v3.7.19 `redirect.go`: 301 for GET, 308 for every other method). Plain HTTP can no longer reach the gate, so:
+    - A-1 moves to 18143 with the same cells, and the old A-1s (18143, gated configs only) folds into it.
+    - New A-1r and A-1p test the redirect on 18101, in every config.
+    - R-7 is now 18143 only; the 18101 half becomes R-7r: 301, because the redirect router answers before `refuse-basic`.
+    - Every other row already used the default port, which is now 18143. Their cells are unchanged.
+    - X-4 "via Traefik" moves to the `websecure` Service port, because port 80 now only redirects.
+  - The database is CloudNativePG (`postgresql.type: cloudnativepg`), not PGO:
+    - The page's policy is renamed `allow-traefik-same-ns-cnpg`; it admits `cnpg-system` on 8000 and 5432 instead of the `pgo` namespace.
+    - The X-4 negative list calls `eoapi-db-rw` instead of `eoapi-pgbouncer`.
+    - I-2 checks that the Cluster is Ready, and X-5 checks it again after at least 300 s under the policy. The operator polls each instance's status on 8000, so a policy that blocks it would show there.
+  - New I-2 item on Traefik's args, and new H-1, because the page now relies on upstream's HSTS list.
+  - New variant `ep` and rows E-1 to E-4, for the page's entrypoint-gate block (never run before).

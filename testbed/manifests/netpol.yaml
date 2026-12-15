@@ -9,7 +9,7 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: allow-traefik-same-ns-pgo, namespace: eoapi}
+metadata: {name: allow-traefik-same-ns-cnpg, namespace: eoapi}
 spec:
   podSelector: {}
   policyTypes: [Ingress]
@@ -17,4 +17,8 @@ spec:
     - from:
         - podSelector: {}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}  # Namespace of your Traefik
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: pgo}}      # Namespace of the PostgreSQL operator
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}  # Namespace of the CloudNativePG operator
+      ports:
+        - {protocol: TCP, port: 8000}  # Instance status, polled by the operator
+        - {protocol: TCP, port: 5432}
