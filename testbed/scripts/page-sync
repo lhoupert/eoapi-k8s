@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate the gate files from the page's main-path code blocks, with a declared substitution list.
 
-  page-sync [--page PATH]          write values/oauth2-proxy.yaml, values/gate.yaml, manifests/gate.yaml, manifests/netpol.yaml
+  page-sync [--page PATH]          write values/oauth2-proxy.yaml, values/gate.yaml, manifests/gate.yaml, manifests/netpol.yaml,
+                                   values/traefik-ep.yaml
   page-sync --check [--page PATH]  fail on any difference between the generated text and the committed files
 
 The page is found at $TB_PAGE, or the first of ../docs/private-api.md, ../upstream-staging/docs/private-api.md,
@@ -20,6 +21,7 @@ BLOCKS = {
     "# gate.yaml": "manifests/gate.yaml",
     "# values.yaml for eoapi-k8s": "values/gate.yaml",
     "# netpol.yaml": "manifests/netpol.yaml",
+    "# traefik-values.yaml: the websecure list": "values/traefik-ep.yaml",
 }
 
 # The only differences allowed between the page and the testbed (DESIGN.md, "Gate files come from the page").

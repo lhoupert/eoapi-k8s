@@ -9,6 +9,7 @@ Tokens stay in this process: the report holds claim values and sha256 prefixes, 
 Host HTTP goes to 127.0.0.1 with a pinned Host header (no DNS, no proxy variables).
 """
 import argparse
+import calendar
 import base64
 import hashlib
 import hmac
@@ -190,7 +191,7 @@ class Resp:
         return f"{self.status}{' +proxy' if self.proxy else ''}"
 
 
-def req(method, path, auth=None, port=18101, body=None, headers=None, host_header=None, timeout=20):
+def req(method, path, auth=None, port=18143, body=None, headers=None, host_header=None, timeout=20):
     hdrs = {"Host": host_header or f"{HOST}:{port}", "Connection": "close"}
     if auth is not None:
         hdrs["Authorization"] = auth
@@ -322,6 +323,15 @@ def expect(rep, rid, what, r, codes, layer, path, cfg, extra_ok=True, extra_why=
     detail = "; ".join(x for x in (why, extra_why if not extra_ok else "") if x)
     rep.row(rid, what, exp, r.short(), verdict, detail)
     return verdict == "PASS"
+
+
+def redirect_row(rep, rid, what, r, code, extra_ok=True, extra_why=""):
+    """A request on web (18101): Traefik's redirect answers, never a router."""
+    loc = r.h("Location")
+    ok = r.status == code and loc.startswith(f"https://{HOST}/") and extra_ok
+    rep.row(rid, what, f"{code}, Location https://{HOST}/...", f"{r.short()} Location={loc or '<none>'}",
+            "PASS" if ok else "FAIL", "" if extra_ok else extra_why)
+    return ok
 
 
 # ---------------------------------------------------------------- tokens
@@ -509,11 +519,11 @@ class Run:
     def uid(self, prefix):
         return f"{prefix}-{self.label.lower()}-{uuid.uuid4().hex[:8]}"
 
-    def write_once(self, auth, path=WRITE_PATH):
+    def write_once(self, auth, path=WRITE_PATH, port=18143):
         """A-2 write. Returns (resp, iid, created?)."""
         iid = self.uid("tbw")
         before = writes_ids()
-        r = req("POST", path, auth, body=self.item(iid))
+        r = req("POST", path, auth, body=self.item(iid), port=port)
         after = writes_ids()
         return r, iid, after - before
 
@@ -622,7 +632,17 @@ class Run:
         irs = [i["metadata"]["name"] for i in kjson("-n", "eoapi", "get", "ingressroutes.traefik.io")["items"]]
         c("IngressRoute refuse-basic", ("refuse-basic" in irs) == gated, irs)
         nps = [n["metadata"]["name"] for n in kjson("-n", "eoapi", "get", "networkpolicy")["items"]]
-        c("NetworkPolicies", (set(nps) == {"default-deny-ingress", "allow-traefik-same-ns-pgo"}) if gated else not nps, nps)
+        c("NetworkPolicies", (set(nps) == {"default-deny-ingress", "allow-traefik-same-ns-cnpg"}) if gated else not nps, nps)
+        cl = kjson("-n", "eoapi", "get", "clusters.postgresql.cnpg.io", "eoapi-db")
+        ready = [x.get("status") for x in cl.get("status", {}).get("conditions", []) if x.get("type") == "Ready"]
+        c("CNPG Cluster eoapi-db Ready", ready == ["True"], f"Ready={ready} phase={cl.get('status', {}).get('phase')}")
+        targs = " ".join(kjson("-n", "traefik", "get", "deploy", "traefik")["spec"]["template"]["spec"]["containers"][0].get("args", []))
+        want_mw = "hsts@file,eoapi-auth@kubernetescrd,eoapi-edge@kubernetescrd" if self.variant == "ep" else "hsts@file"
+        c("Traefik websecure middlewares", f"--entryPoints.websecure.http.middlewares={want_mw}" in targs.split(" "),
+          [a for a in targs.split(" ") if "middlewares" in a])
+        c("Traefik web redirects to websecure", "--entryPoints.web.http.redirections.entryPoint.to=:443" in targs.split(" ")
+          or any(a.startswith("--entryPoints.web.http.redirections.entryPoint.to=") for a in targs.split(" ")),
+          [a for a in targs.split(" ") if "redirections" in a])
         deps = {d["metadata"]["name"]: d for d in kjson("-n", "eoapi", "get", "deploy")["items"]}
         pd = deps.get("eoapi-stac-auth-proxy")
         c("proxy Deployment 1 ready", (pd is not None and pd["status"].get("readyReplicas") == 1) if prox else pd is None,
@@ -695,14 +715,19 @@ class Run:
         exp = {"C0": ([200], "A"), "C1": ([401], "G"), "C2": ([200], "A"), "C3": ([401], "G")}[cfg]
         if self.want("A-1"):
             for p in FIVE:
-                expect(self.rep, "A-1", f"anon GET {p} :18101", req("GET", p), exp[0], exp[1], p, cfg)
-        if self.want("A-1s"):
+                expect(self.rep, "A-1", f"anon GET {p} :18143", req("GET", p), exp[0], exp[1], p, cfg)
+        if self.want("A-1r"):
             for p in FIVE:
-                r = req("GET", p, port=18143)
-                if GATED[cfg]:
-                    expect(self.rep, "A-1s", f"anon GET {p} :18143", r, [401], "G", p, cfg)
-                else:
-                    self.rep.row("A-1s", f"anon GET {p} :18143", "n/a", r.short(), "N/A")
+                redirect_row(self.rep, "A-1r", f"anon GET {p} :18101", req("GET", p, port=18101), 301)
+        if self.want("A-1p"):
+            r, iid, new = self.write_once(None, port=18101)
+            redirect_row(self.rep, "A-1p", f"anon POST {WRITE_PATH} :18101", r, 308, not new, f"db changed: {sorted(new)}")
+            redirect_row(self.rep, "A-1p", "anon HEAD /stac/collections :18101", req("HEAD", "/stac/collections", port=18101), 308)
+        if self.want("H-1"):
+            r = req("GET", "/stac/collections")
+            hsts = r.h("Strict-Transport-Security")
+            expect(self.rep, "H-1", "anon GET /stac/collections :18143, HSTS", r, exp[0], exp[1], "/stac/collections", cfg,
+                   hsts == "max-age=31536000; includeSubDomains", f"Strict-Transport-Security={hsts or '<none>'}")
         if self.want("A-2"):
             codes, layer = {"C0": ([201], "A"), "C1": ([401], "G"), "C2": ([401], "P"), "C3": ([401], "G")}[cfg]
             self.write_row("A-2", f"anon POST {WRITE_PATH}", None, codes, layer)
@@ -791,12 +816,12 @@ class Run:
     def rows_R(self):
         cfg, T = self.cfg, self.tok
 
-        def tokrow(rid, name, path, codes, layer, port=18101, auth=None):
+        def tokrow(rid, name, path, codes, layer, port=18143, auth=None):
             if not T.ok(name):
                 self.rep.row(rid, f"{name} GET {path}", "valid claims", T.bad.get(name, "missing"), "FAIL")
                 return
             a = auth or bearer(T.get(name))
-            expect(self.rep, rid, f"{name} GET {path}{' :18143' if port == 18143 else ''}", req("GET", path, a, port=port),
+            expect(self.rep, rid, f"{name} GET {path}", req("GET", path, a, port=port),
                    codes, layer, path, cfg)
 
         if self.want("R-1"):
@@ -838,9 +863,10 @@ class Run:
                 b = "Basic " + base64.b64encode((T.get("K-alice") + ":").encode()).decode()
                 if G:
                     tokrow("R-7", "K-alice", "/stac/collections", [403], "G", auth=b)
-                    tokrow("R-7", "K-alice", "/stac/collections", [403], "G", port=18143, auth=b)
                 else:
                     tokrow("R-7", "K-alice", "/stac/collections", [401], "P", auth=b)
+                redirect_row(self.rep, "R-7r", "K-alice as Basic, GET /stac/collections :18101",
+                             req("GET", "/stac/collections", b, port=18101), 301)
             if self.want("R-8"):
                 tokrow("R-8", "K-noaud", "/stac/collections", *(([403], "G") if G else ([401], "P")))
             if self.want("R-9"):
@@ -975,7 +1001,7 @@ class Run:
         svcs = [("eoapi-stac", "http://eoapi-stac.eoapi.svc.cluster.local:8080/_mgmt/ping"),
                 ("eoapi-raster", "http://eoapi-raster.eoapi.svc.cluster.local:8080/healthz"),
                 ("eoapi-vector", "http://eoapi-vector.eoapi.svc.cluster.local:8080/healthz"),
-                ("eoapi-pgbouncer", "telnet://eoapi-pgbouncer.eoapi.svc.cluster.local:5432")]
+                ("eoapi-db-rw", "telnet://eoapi-db-rw.eoapi.svc.cluster.local:5432")]
         if PROXIED[self.cfg]:
             svcs.append(("eoapi-stac-auth-proxy", "http://eoapi-stac-auth-proxy.eoapi.svc.cluster.local:8080/stac/healthz"))
         for name, url in svcs:
@@ -989,9 +1015,44 @@ class Run:
         rc, so, se = pod_exec("eoapi", "tb-probe", ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10",
                                                     "http://eoapi-stac:8080/_mgmt/ping"])
         self.rep.row("X-4", "control: ns eoapi -> STAC /_mgmt/ping", "200", so.strip() or f"exit {rc}", "PASS" if so.strip() == "200" else "FAIL")
-        rc, so, se = pod_exec("probe", "tb-probe", ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10",
-                                                    "-H", f"Host: {HOST}", "http://traefik.traefik.svc.cluster.local/stac/collections"])
+        rc, so, se = pod_exec("probe", "tb-probe", ["curl", "-sSk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10",
+                                                    "--connect-to", f"{HOST}:443:traefik.traefik.svc.cluster.local:443",
+                                                    f"https://{HOST}/stac/collections"])
         self.rep.row("X-4", "probe ns via Traefik", "401 G", so.strip() or f"exit {rc}", "PASS" if so.strip() == "401" else "FAIL")
+
+    def row_X5(self):
+        """CloudNativePG keeps managing the database under the page's NetworkPolicy."""
+        np_t = kjson("-n", "eoapi", "get", "networkpolicy", "allow-traefik-same-ns-cnpg")["metadata"]["creationTimestamp"]
+        t_np = calendar.timegm(time.strptime(np_t, "%Y-%m-%dT%H:%M:%SZ"))
+        wait = 300 - (time.time() - t_np)
+        if wait > 0:
+            self.rep.note(f"- X-5: waiting {wait:.0f} s, so the policy is at least 300 s old")
+            time.sleep(wait)
+        cl = kjson("-n", "eoapi", "get", "clusters.postgresql.cnpg.io", "eoapi-db")
+        st = cl.get("status", {})
+        ready = [x.get("status") for x in st.get("conditions", []) if x.get("type") == "Ready"]
+        age = time.time() - t_np
+        self.rep.row("X-5", "CNPG Cluster eoapi-db under the policy", "Ready True, policy >= 300 s old",
+                     f"Ready={ready} phase={st.get('phase')!r} policy age {age:.0f} s",
+                     "PASS" if ready == ["True"] and age >= 300 else "FAIL")
+
+    def rows_E(self):
+        T = self.tok
+        r = req("GET", "/tb-open/")
+        expect(self.rep, "E-1", "anon GET /tb-open/ (no annotation) :18143", r, [401], "G", "/tb-open/", self.cfg)
+        r = req("GET", "/tb-open/", bearer(T.get("K-alice")))
+        self.rep.row("E-2", "K-alice GET /tb-open/ (no annotation)", "200", r.short(), "PASS" if r.status == 200 else "FAIL")
+        redirect_row(self.rep, "E-3", "anon GET /tb-open/ :18101", req("GET", "/tb-open/", port=18101), 301)
+
+        def auth_lines():
+            out = kc("-n", "auth", "logs", "deploy/oauth2-proxy", "--since=10m", check=False).stdout
+            return sum(1 for ln in out.splitlines() if "/oauth2/auth" in ln)
+        n0 = auth_lines()
+        req("GET", "/stac/collections", bearer(T.get("K-alice")))
+        time.sleep(2)
+        n = auth_lines() - n0
+        self.rep.row("E-4", "oauth2-proxy /oauth2/auth log lines for one K-alice GET /stac/collections", "2", str(n),
+                     "PASS" if n == 2 else "FAIL")
 
     # ---- F rows
     def forged(self):
@@ -1066,12 +1127,16 @@ class Run:
                         self.row_X1()
                     if self.want("X-4"):
                         self.row_X4()
+                if self.variant == "ep" and self.want("E"):
+                    self.rows_E()
                 if self.want("X-2"):
                     self.row_X2()
                 if self.want("F"):
                     self.rows_F()
                 if GATED[self.cfg] and self.want("X-3"):
                     self.row_X3()
+                if GATED[self.cfg] and self.want("X-5"):
+                    self.row_X5()
         except Stop as e:
             rep.note(f"\n**STOP**: {e}")
             rep.counts["FAIL"] += 1

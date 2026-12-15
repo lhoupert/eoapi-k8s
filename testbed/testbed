@@ -60,7 +60,7 @@ psql_db() { # stdin: SQL
 
 sentinel_ok() { # config -> 0 when anonymous GET /stac/collections shows the config's sentinel
   local h code proxy
-  h=$(hcurl -s -o /dev/null -D - --max-time 10 "http://eoapi.localtest.me:18101/stac/collections" || true)
+  h=$(hcurl -sk -o /dev/null -D - --max-time 10 "https://eoapi.localtest.me:18143/stac/collections" || true)
   code=$(printf '%s' "$h" | awk 'NR==1{print $2}')
   proxy=$(printf '%s' "$h" | tr -d '\r' | awk 'tolower($1)=="server-timing:"' | grep -Eq '(^|[ ,:])proxy;' && echo yes || echo no)
   case "$1:$code:$proxy" in
@@ -80,8 +80,9 @@ cmd_up() {
     esac
   done
   case "$config" in C0|C1|C2|C3) ;; *) die "unknown config $config" ;; esac
-  case "$variant" in ""|no-aud) ;; *) die "unknown variant $variant" ;; esac
+  case "$variant" in ""|no-aud|ep) ;; *) die "unknown variant $variant" ;; esac
   [ "$variant" = no-aud ] && case "$config" in C2|C3) ;; *) die "variant no-aud applies to C2 and C3 only" ;; esac
+  [ "$variant" = ep ] && case "$config" in C1|C3) ;; *) die "variant ep applies to C1 and C3 only" ;; esac
   local gated=no proxy=no
   case "$config" in C1|C3) gated=yes ;; esac
   case "$config" in C2|C3) proxy=yes ;; esac
@@ -91,7 +92,10 @@ cmd_up() {
   "$TB/scripts/cluster-up"
   assert_ctx
   # Upstream's recommended values (docs/traefik-values.yaml), then the testbed's kind ports on top.
-  hm upgrade --install traefik "$CHARTS/traefik-42.4.1.tgz" -n traefik --create-namespace -f "$TB/../docs/traefik-values.yaml" -f "$TB/values/traefik.yaml" --wait --timeout 300s >/dev/null
+  local tvals=(-f "$TB/../docs/traefik-values.yaml" -f "$TB/values/traefik.yaml")
+  # Variant ep: the page's websecure list, which replaces upstream's (Helm replaces lists) and keeps hsts@file first.
+  [ "$variant" = ep ] && tvals+=(-f "$TB/values/traefik-ep.yaml")
+  hm upgrade --install traefik "$CHARTS/traefik-42.4.1.tgz" -n traefik --create-namespace "${tvals[@]}" --wait --timeout 300s >/dev/null
   echo "traefik: deployed"
   hm upgrade --install cnpg "$CHARTS/cloudnative-pg-0.29.2.tgz" -n cnpg-system --create-namespace --wait --timeout 300s >/dev/null
   echo "cnpg: deployed"
@@ -108,6 +112,7 @@ cmd_up() {
     vals+=(-f "$TB/values/proxy.yaml")
     [ "$variant" = no-aud ] || vals+=(-f "$TB/values/proxy-audience.yaml")
   fi
+  [ "$variant" = ep ] && vals+=(-f "$TB/values/ep.yaml")
   # No --wait: the apps wait for the pgstac hook Jobs, which Helm runs only after its own wait.
   hm upgrade --install eoapi "$TB/../charts/eoapi" -n eoapi "${vals[@]}" --timeout 15m >/dev/null
   echo "eoapi: upgraded with ${vals[*]//$TB\//}"
@@ -124,7 +129,9 @@ cmd_up() {
     kc apply -f "$TB/manifests/netpol.yaml"
     echo_manifest | kc apply -f -
     kc -n eoapi rollout status deploy/tb-echo --timeout=120s >/dev/null
+    if [ "$variant" = ep ]; then kc apply -f "$TB/manifests/open.yaml" >/dev/null; else kc delete --ignore-not-found -f "$TB/manifests/open.yaml" >/dev/null; fi
   else
+    kc delete --ignore-not-found -f "$TB/manifests/open.yaml" >/dev/null
     # Only now, after the chart upgrade removed the annotation: no route points at a missing Middleware.
     echo_manifest | kc delete --ignore-not-found -f - >/dev/null
     kc delete --ignore-not-found -f "$TB/manifests/netpol.yaml" >/dev/null

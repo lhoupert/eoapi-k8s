@@ -1,0 +1,3 @@
+# Variant ep (C1, C3): the page's "also set ingress.entrypoints: websecure" next to the entrypoint gate.
+ingress:
+  entrypoints: websecure

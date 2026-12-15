@@ -17,6 +17,7 @@ Docker (about 6 CPUs and 8 GB free), kind v0.32, kubectl, Helm 4, Python 3.11+ w
 ./testbed suite                 # precheck, then every row for the running config; writes .work/runs/<config>-<time>.md (--out DIR elsewhere)
 ./testbed up --config C3        # switch config in place
 ./testbed up --config C3 --variant no-aud
+./testbed up --config C3 --variant ep   # also gate the websecure entrypoint (the page's hardening block)
 ./testbed smoke                 # precheck only
 ./testbed down                  # delete the cluster
 ```
@@ -29,6 +30,9 @@ Docker (about 6 CPUs and 8 GB free), kind v0.32, kubectl, Helm 4, Python 3.11+ w
 | C3 | Gate plus STAC Auth Proxy |
 
 `--variant no-aud` (C2, C3) leaves the proxy's audience check unset.
+`--variant ep` (C1, C3) adds the page's websecure middleware list to Traefik, `ingress.entrypoints: websecure`, and an unannotated Ingress `tb-open`.
+
+Traefik is installed with the page's `docs/traefik-values.yaml` (chart 42.4.1), so port 18101 only redirects to HTTPS: the suite sends every gate check to 18143 and uses 18101 for redirect rows only.
 
 The gate files (`values/oauth2-proxy.yaml`, `values/gate.yaml`, `manifests/gate.yaml`, `manifests/netpol.yaml`) are generated from the page's code blocks by `scripts/page-sync`, with a fixed substitution list. `up` and `suite` run `page-sync --check` and stop if they differ. Point it at the page with `TB_PAGE=path/to/private-api.md`.
 

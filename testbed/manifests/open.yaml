@@ -1,0 +1,12 @@
+# Testbed-only (variant ep, rows E-1 to E-3): an Ingress with no router.middlewares annotation, to show that
+# the page's entrypoint gate covers routers the chart did not create. Backend: tb-echo (manifests/echo.yaml).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: tb-open, namespace: eoapi}
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: eoapi.localtest.me
+      http:
+        paths:
+          - {path: /tb-open, pathType: Prefix, backend: {service: {name: tb-echo, port: {number: 8080}}}}
