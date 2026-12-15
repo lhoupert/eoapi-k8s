@@ -1056,12 +1056,17 @@ class Run:
         self.rep.row("E-2", "K-alice GET /tb-open/ (no annotation)", "200", r.short(), "PASS" if r.status == 200 else "FAIL")
         redirect_row(self.rep, "E-3", "anon GET /tb-open/ :18101", req("GET", "/tb-open/", port=18101), 301)
 
-        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1))
+        def auth_ts():
+            out = kc("-n", "auth", "logs", "deploy/oauth2-proxy", "--since=120s", "--timestamps", check=False).stdout
+            return [ln.split(" ", 1)[0] for ln in out.splitlines() if "/oauth2/auth" in ln]
+        # Marker: the last auth line before the request, by the container's own timestamps (no host clock;
+        # --since-time rounds down to whole seconds and swept in E-1 and E-2).
         time.sleep(2)   # nothing else is in flight: rows run one at a time
+        before = auth_ts()
+        mark = before[-1] if before else ""
         req("GET", "/stac/collections", bearer(T.get("K-alice")))
         time.sleep(2)
-        out = kc("-n", "auth", "logs", "deploy/oauth2-proxy", f"--since-time={since}", check=False).stdout
-        n = sum(1 for ln in out.splitlines() if "/oauth2/auth" in ln)
+        n = sum(1 for ts in auth_ts() if ts > mark)   # RFC 3339 with nanoseconds, same zone: string order is time order
         self.rep.row("E-4", "oauth2-proxy /oauth2/auth log lines for one K-alice GET /stac/collections", "2", str(n),
                      "PASS" if n == 2 else "FAIL")
 

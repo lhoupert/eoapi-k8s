@@ -309,3 +309,8 @@ Each token is sent on GET `/stac/collections` and on the A-2 write, inside a K-a
   - With the page's policy restored and a forced reconcile: healthy phase and Ready True within 30 s, and 0 warnings.
   - This matches CloudNativePG 1.30.2 `internal/controller/cluster_controller.go:519-532`.
   - X-5's check is fixed accordingly (above). It forces the reconcile itself, because the operator reconciles only on events.
+- 2026-12-15 12:05 UTC, E-4 measurement fix (the expected cell, 2, is unchanged):
+  - The first ep runs (`C3-ep-20261215T115555Z`, `C1-ep-20261215T115925Z`) failed E-4 with 5.
+  - The raw oauth2-proxy log with `--timestamps` shows the cause. Each request through the annotated route makes a pair of auth calls about 1 ms apart, and E-4's own request was exactly one pair. The extra lines were E-1's and E-2's calls, swept in because `kubectl logs --since-time` rounds down to whole seconds.
+  - E-4 now counts lines after the last auth line logged before its request, by the container's timestamps.
+  - Sensitivity, same code: 1 call for `/tb-open/` (entrypoint gate only) and 2 for `/stac/collections`.
