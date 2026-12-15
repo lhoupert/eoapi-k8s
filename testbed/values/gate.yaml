@@ -5,5 +5,6 @@ postgresql:
 ingress:
   className: traefik        # Required (the chart default): the gate needs the traefik class
   host: eoapi.localtest.me   # Required: the only Host the routes answer to
+  entrypoints: websecure    # Required: serve the routes on HTTPS only
   annotations:              # Required on every install and upgrade
     traefik.ingress.kubernetes.io/router.middlewares: eoapi-auth@kubernetescrd,eoapi-edge@kubernetescrd

@@ -7,6 +7,7 @@ CTX="kind-authspike-tb1"
 # The kubeconfig lives outside the repo, in a task folder: export KUBECONFIG=<task folder>/kube/authspike-tb1.yaml first.
 KCFG="${KUBECONFIG:-}"
 case "$KCFG" in
+  "$(cd "$TB/.." && pwd)"/*) echo "STOP: KUBECONFIG must be outside the repository (got '${KCFG}')" >&2; exit 1 ;;
   */kube/authspike-tb1.yaml) ;;
   *) echo "STOP: export KUBECONFIG=<task folder>/kube/authspike-tb1.yaml first (got '${KCFG}')" >&2; exit 1 ;;
 esac

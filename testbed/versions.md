@@ -1,5 +1,7 @@
 # Pinned versions
 
+> **Stale for develop.** These are the pins of the 0.18.1 + PGO + Traefik 43.0.0 runs. The develop testbed installs Traefik 42.4.1, CloudNativePG 0.29.2 and the chart source; re-resolve this file from the running pods after the first develop run.
+
 Resolved on 2026-12-02. Multi-arch images are pinned by their **index** digest, so the same pin works on amd64 and arm64. Chart image tags come from the published `eoapi` 0.18.1 chart archive, not from the git source (the two differ, for example on `alpine/kubectl`).
 
 ## Tools

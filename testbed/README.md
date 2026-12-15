@@ -30,7 +30,7 @@ Docker (about 6 CPUs and 8 GB free), kind v0.32, kubectl, Helm 4, Python 3.11+ w
 | C3 | Gate plus STAC Auth Proxy |
 
 `--variant no-aud` (C2, C3) leaves the proxy's audience check unset.
-`--variant ep` (C1, C3) adds the page's websecure middleware list to Traefik, `ingress.entrypoints: websecure`, and an unannotated Ingress `tb-open`.
+`--variant ep` (C1, C3) adds the page's websecure middleware list to Traefik and an unannotated Ingress `tb-open`.
 
 Traefik is installed with the page's `docs/traefik-values.yaml` (chart 42.4.1), so port 18101 only redirects to HTTPS: the suite sends every gate check to 18143 and uses 18101 for redirect rows only.
 

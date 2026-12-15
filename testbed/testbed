@@ -112,7 +112,6 @@ cmd_up() {
     vals+=(-f "$TB/values/proxy.yaml")
     [ "$variant" = no-aud ] || vals+=(-f "$TB/values/proxy-audience.yaml")
   fi
-  [ "$variant" = ep ] && vals+=(-f "$TB/values/ep.yaml")
   # No --wait: the apps wait for the pgstac hook Jobs, which Helm runs only after its own wait.
   hm upgrade --install eoapi "$TB/../charts/eoapi" -n eoapi "${vals[@]}" --timeout 15m >/dev/null
   echo "eoapi: upgraded with ${vals[*]//$TB\//}"

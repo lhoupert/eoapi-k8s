@@ -8,6 +8,8 @@ Pins are confirmed in S1 (pins and renders, before any cluster) and recorded in 
 
 Proven in earlier runs of this recipe: kind v0.32.0 (`kindest/node:v1.36.1`), Traefik v3.8.0 (chart 43.0.0), oauth2-proxy v7.15.6 (chart 10.7.4), PGO 6.0.3, eoapi-k8s 0.18.1 (published chart), nginx 1.29-alpine (echo).
 
+On develop (since 2026-12-15) the setup is Traefik v3.7.19 (chart 42.4.1) with `docs/traefik-values.yaml`, the CloudNativePG operator (chart 0.29.2) and the eoapi-k8s chart source; `versions.md` is re-resolved after the first develop run.
+
 To confirm in S1:
 - stac-auth-proxy 1.4.0 (chart default): index digest, and the PyJWT version inside the image. Source read at `main` is byte-identical to the 1.4.0 wheel.
 - Keycloak `quay.io/keycloak/keycloak`: an immutable build tag plus index digest, not a release tag (release tags are rebuilt). Candidate: `26.8.2-2` (arm64 present). It must be at least 14 days old.
@@ -106,7 +108,7 @@ The realm is defined in `keycloak/realm.json`, with no credentials. `sslRequired
 
 ## Gate files come from the page
 
-The gate manifests (Middlewares `auth`, `edge`, `refuse`, IngressRoute `refuse-basic`), the NetworkPolicies (`default-deny-ingress`, `allow-traefik-same-ns-pgo`, as `netpol.yaml`), `values/gate.yaml` and `values/oauth2-proxy.yaml` are generated from the main-path code blocks of `docs/private-api.md` (`TB_PAGE` points `page-sync` at another copy). The optional CORS block is not applied and stays "not tested". The testbed installs Traefik in ns `traefik` and PGO in ns `pgo`, so the NetworkPolicy selectors need no substitution. `scripts/page-sync` applies a declared substitution list and nothing else:
+The gate manifests (Middlewares `auth`, `edge`, `refuse`, IngressRoute `refuse-basic`), the NetworkPolicies (`default-deny-ingress`, `allow-traefik-same-ns-cnpg`, as `netpol.yaml`), `values/gate.yaml` and `values/oauth2-proxy.yaml` are generated from the main-path code blocks of `docs/private-api.md` (`TB_PAGE` points `page-sync` at another copy). The optional CORS block is not applied and stays "not tested". The testbed installs Traefik in ns `traefik` and the CloudNativePG operator in ns `cnpg-system`, so the NetworkPolicy selectors need no substitution. `scripts/page-sync` applies a declared substitution list and nothing else:
 
 | Page value | Testbed value |
 |---|---|
@@ -122,13 +124,13 @@ The gate manifests (Middlewares `auth`, `edge`, `refuse`, IngressRoute `refuse-b
 
 0. Preflight: `.gitignore` check, ports free, `page-sync --check`. A stale kubeconfig (no reachable cluster) makes `up` recreate the cluster.
 1. `kind create` with the pinned API port. Apply a full templated Corefile (idempotent), restart CoreDNS and wait for it.
-2. Traefik (hostPort 80/443, `maxSurge: 0`), then PGO.
+2. Traefik chart 42.4.1 with the page's `docs/traefik-values.yaml` and `values/traefik.yaml` (hostPort 80/443, `maxSurge: 0`; variant `ep` adds `values/traefik-ep.yaml`), then the CloudNativePG operator (chart 0.29.2, ns `cnpg-system`).
 3. Keycloak in ns `auth` (`start-dev --import-realm`, test only), readiness probe on the realm discovery URL. I-1 and the `eoapi:write` mapping read-back (see W-3) run at the start of `suite`, not here.
 4. oauth2-proxy in ns `auth`, with `client-id=eoapi-api` and a random cookie secret.
 5. Gated config: apply the gate manifests before the chart.
-6. eoapi-k8s 0.18.1 with the config's values files. No `--wait`, then `kubectl wait`.
+6. eoapi-k8s from the chart source in this checkout (develop) with the config's values files. No `--wait`, then `kubectl wait`.
 7. Gated config: `netpol.yaml` and the echo Ingress. Ungated config: only now (after the chart upgrade has removed the annotation) delete the gate manifests, `netpol.yaml` and the echo Ingress, so no route points at a missing Middleware.
-8. Seed through the database (psql on the PGO primary, never through a gated path): the chart samples, `public-demo`, `confidential-demo`, `spike_points`, an empty `testbed-writes`, `tb-scratch`, and a synthetic COG at `/data`.
+8. Seed through the database (psql on the CloudNativePG primary of Cluster `eoapi-db`, never through a gated path): the chart samples, `public-demo`, `confidential-demo`, `spike_points`, an empty `testbed-writes`, `tb-scratch`, and a synthetic COG at `/data`.
 9. Readiness poll: anonymous GET `/stac/collections` until it shows the config's sentinel (C0: 200 without the proxy marker; C1: 401 G; C2: 200 with the proxy marker; C3: 401 G), at most 120 s. Then I-2.
 10. Write `.work/state.json` as a run record only (versions, timings, hashes).
 

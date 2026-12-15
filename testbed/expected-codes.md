@@ -13,7 +13,7 @@ These expectations were fixed before any run. The suite compares each run agains
 | C2 | stac-auth-proxy only |
 | C3 | Gate plus stac-auth-proxy |
 
-`no-aud` is a variant of C2 and C3 without `proxy-audience.yaml`. `ep` is a variant of C1 and C3 that also gates the `websecure` entrypoint (`values/traefik-ep.yaml`, the page's list) and sets `ingress.entrypoints: websecure`.
+`no-aud` is a variant of C2 and C3 without `proxy-audience.yaml`. `ep` is a variant of C1 and C3 that also gates the `websecure` entrypoint (`values/traefik-ep.yaml`, the page's list) and adds the unannotated Ingress `tb-open`.
 
 **Ports.** Traefik runs with the page's `docs/traefik-values.yaml`, so `web` (18101) answers every request with the HTTPS redirect and never reaches a router's middlewares. Every row runs on `websecure` (18143, `-k`, pinned resolution) unless it names 18101; rows on 18101 test only the redirect.
 
@@ -115,7 +115,8 @@ I-2 compares the live cluster with this table, after the readiness poll and befo
 | Proxy env `OIDC_ISSUER` | n/a | n/a | absent | absent |
 | oauth2-proxy: issuer URL, `client-id=eoapi-api`, 1 ready replica | yes | yes | yes | yes |
 | Keycloak: 1 ready replica, realm `eoapi-test` discovery answers | yes | yes | yes | yes |
-| Ingress inventory in all namespaces | chart Ingress(es) only | chart + `tb-echo` | chart only | chart + `tb-echo` |
+| Ingress inventory in all namespaces | chart Ingress(es) only | chart + `tb-echo` (variant `ep`: + `tb-open`) | chart only | chart + `tb-echo` (variant `ep`: + `tb-open`) |
+| `router.entrypoints` annotation on both chart Ingresses | absent | `websecure` (the page's step 3) | absent | `websecure` |
 
 The exact Ingress names and the page's annotation value are frozen in S1 by a dated change-log entry.
 
@@ -203,8 +204,6 @@ W-7 path variants of `/stac/collections/testbed-writes/items`: trailing slash (`
 | R-8 | K-noaud (no `aud`), `/stac/collections` | n/a | 403 G [f] | 401 P [s] | 403 G [f] |
 | R-9 | K-path (`groups` in path form), `/stac/collections` | n/a | 401 G (as R-2) [f] | 200 [s] | 401 G [f] |
 
-R-7 on C0 and C2 runs on 18101 only.
-
 ## Audience unset (variant `no-aud`, KC)
 
 I-2 first confirms that `ALLOWED_JWT_AUDIENCES` is absent from the live proxy Deployment.
@@ -223,12 +222,13 @@ C0 and C1: n/a.
 |---|---|---|---|---|---|---|
 | X-1 | `Authorization` reaches the layer behind the gate unchanged. K-alice GET `/tb-echo/` (testbed Ingress, same annotation, nginx returns `$http_authorization`): 200 and sha256(body) equals sha256 of the sent header. Also W-4 on C3 | n/a | 200, equal [f] | n/a | 200, equal [f] | KC |
 | X-2 | Links on the 443 path. From the kind node: `curl -k --resolve eoapi.localtest.me:443:127.0.0.1`, token on stdin, anonymous on C0/C2 and K-alice on C1/C3. Paths: `/stac/`, `/stac/collections`, `/stac/collections/public-demo/items`, `/stac/search?collections=public-demo`, `/raster/collections/public-demo/WebMercatorQuad/tilejson.json?assets=data`, `/vector/collections`. (a) Every absolute href starts with `https://eoapi.localtest.me/`. (b) Every STAC href has exactly one `/stac` prefix (starts with `/stac/`, never `/stac/stac`, never bare `/collections`). (c) Each distinct STAC href (at most 50) is fetched with the same token: 200 | 0 off-origin; (b), (c) hold [f] | 0 off-origin [p]; (b), (c) hold [f] | same [f] | same [f] | KC (C1, C3) |
-| X-3 | Fail closed. The page's block: oauth2-proxy scaled to 0 and the pod deleted, then K-alice GET `/stac/collections`. Restore runs in a `finally` block | n/a | 500 or 000, never 2xx [p] | n/a | 500 or 000, never 2xx [f] | KC |
+| X-3 | Fail closed. The page's block: oauth2-proxy scaled to 0 and the pod deleted, then K-alice GET `/stac/collections`, waiting up to 35 s. Restore runs in a `finally` block | n/a | 500 [p] | n/a | 500 [f] | KC |
 | X-3 | Same, after restore (oauth2-proxy ready replica back to 1) | n/a | 200 within 5 s | n/a | 200 within 5 s | KC |
 | X-4 | NetworkPolicy. A pod in ns `probe` first resolves each Service name (must resolve), then calls the stac, raster, vector Services and the database Service `eoapi-db-rw` (5432), plus the proxy Service on C3, with `--connect-timeout 5` | n/a | curl exit 28 (connect timeout) each [p] | n/a | exit 28 each, including the proxy [f] | – |
 | X-4 | Positive control: the same image in ns `eoapi` (allowed by `allow-traefik-same-ns-cnpg`) calls the STAC Service at `/_mgmt/ping` | n/a | 200 | n/a | 200 | – |
 | X-4 | Same `probe` pod via Traefik's `websecure` Service port (443, `-k`) | n/a | 401 G | n/a | 401 G | – |
-| X-5 | CloudNativePG under the NetworkPolicy: at the end of the suite, at least 300 s after the policy was applied, Cluster `eoapi-db` condition Ready True and the operator's last status poll of the instance newer than the policy | n/a | yes [f] | n/a | yes [f] | – |
+| X-5 | CloudNativePG under the NetworkPolicy: at the end of the suite, at least 300 s after the policy was applied, Cluster `eoapi-db` condition Ready True, plus the operator signal fixed by N-1 | n/a | yes [f] | n/a | yes [f] | – |
+| N-1 | Red for X-5, run by hand once before the first scored X-5: the page's policy without the `cnpg-system` rule, at least 300 s. Record the Cluster's status, conditions and phase and the operator's log lines about the instance. The signal that differs from the green becomes X-5's operator check, through a dated entry here, before X-5 is scored | n/a | recorded | n/a | – | – |
 | H-1 | HSTS: anonymous GET `/stac/collections` on 18143 carries `Strict-Transport-Security: max-age=31536000; includeSubDomains` | 200 A with it | 401 G with it [f] | 200 with it | 401 G with it [f] | – |
 
 ## Entrypoint gate (variant `ep`, C1 and C3)
@@ -295,3 +295,10 @@ Each token is sent on GET `/stac/collections` and on the A-2 write, inside a K-a
     - I-2 checks that the Cluster is Ready, and X-5 checks it again after at least 300 s under the policy. The operator polls each instance's status on 8000, so a policy that blocks it would show there.
   - New I-2 item on Traefik's args, and new H-1, because the page now relies on upstream's HSTS list.
   - New variant `ep` and rows E-1 to E-4, for the page's entrypoint-gate block (never run before).
+- 2026-12-15, after review `wf_c48f275a-34a` (before any run on develop):
+  - The page now sets `ingress.entrypoints: websecure` in step 3, so `values/ep.yaml` is gone, and I-2 checks the annotation in C1 and C3.
+  - The `ep` inventory includes `tb-open`. Without it, I-2 stopped every `ep` run.
+  - R-7r now also runs on C0, and the stale line "R-7 on C0 and C2 runs on 18101 only" is gone.
+  - X-3 waits 35 s and expects 500. Earlier runs mostly showed 000 because the suite stopped at 10 s, before Traefik's 30 s ForwardAuth timeout answered 500 (26 of 28 runs in `tb-proof`). The page now gives the same check.
+  - X-5 could pass with the operator blocked. The new N-1 red fixes the operator signal before X-5 is scored.
+  - The I-2 redirect check now accepts only the exact `to=:443`, and E-4 counts log lines from a fixed `--since-time`.

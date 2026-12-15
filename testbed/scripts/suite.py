@@ -36,7 +36,7 @@ W = os.path.join(TB, ".work")
 CLUSTER = "authspike-tb1"
 CTX = "kind-authspike-tb1"
 KCFG = os.environ.get("KUBECONFIG", "")
-if not KCFG.endswith("/kube/authspike-tb1.yaml"):
+if not KCFG.endswith("/kube/authspike-tb1.yaml") or os.path.realpath(KCFG).startswith(os.path.dirname(TB) + os.sep):
     sys.exit("STOP: export KUBECONFIG=<task folder>/kube/authspike-tb1.yaml first")
 NODE = f"{CLUSTER}-control-plane"
 HOST = "eoapi.localtest.me"
@@ -621,6 +621,9 @@ class Run:
             else:
                 ok = mw is None or page_mw.split(",")[0] not in mw
             c(f"{n} middlewares", ok, mw)
+        for n in ("eoapi-ingress", "eoapi-browser-ingress"):
+            ep = (ing.get(n, {}).get("metadata", {}).get("annotations") or {}).get("traefik.ingress.kubernetes.io/router.entrypoints")
+            c(f"{n} entrypoints", ep == "websecure" if gated else ep is None, ep)
         echo = ing.get("tb-echo")
         c("tb-echo Ingress", (echo is not None) == gated and (not gated or echo["metadata"]["annotations"].get(ANNOT) == page_mw),
           "present" if echo else "absent")
@@ -640,8 +643,7 @@ class Run:
         want_mw = "hsts@file,eoapi-auth@kubernetescrd,eoapi-edge@kubernetescrd" if self.variant == "ep" else "hsts@file"
         c("Traefik websecure middlewares", f"--entryPoints.websecure.http.middlewares={want_mw}" in targs.split(" "),
           [a for a in targs.split(" ") if "middlewares" in a])
-        c("Traefik web redirects to websecure", "--entryPoints.web.http.redirections.entryPoint.to=:443" in targs.split(" ")
-          or any(a.startswith("--entryPoints.web.http.redirections.entryPoint.to=") for a in targs.split(" ")),
+        c("Traefik web redirects to websecure", "--entryPoints.web.http.redirections.entryPoint.to=:443" in targs.split(" "),
           [a for a in targs.split(" ") if "redirections" in a])
         deps = {d["metadata"]["name"]: d for d in kjson("-n", "eoapi", "get", "deploy")["items"]}
         pd = deps.get("eoapi-stac-auth-proxy")
@@ -669,7 +671,8 @@ class Run:
           and o2p["status"].get("readyReplicas") == 1, f"client-id={cid} ready={o2p['status'].get('readyReplicas')}")
         kd = kjson("-n", "auth", "get", "deploy", "keycloak")
         c("Keycloak 1 ready", kd["status"].get("readyReplicas") == 1, kd["status"].get("readyReplicas"))
-        want_inv = {"eoapi-ingress", "eoapi-browser-ingress"} | ({"tb-echo"} if gated else set())
+        want_inv = {"eoapi-ingress", "eoapi-browser-ingress"} | ({"tb-echo"} if gated else set()) \
+            | ({"tb-open"} if self.variant == "ep" else set())
         c("Ingress inventory", set(ing) == want_inv, sorted(f"{i['metadata']['namespace']}/{n}" for n, i in ing.items()))
         bad = [f"{w}: {g}" for w, ok, g in checks if not ok]
         self.rep.row("I-2", "live state vs expected-codes.md", "match", f"{len(checks) - len(bad)}/{len(checks)} items match",
@@ -835,6 +838,8 @@ class Run:
             if self.want("R-7"):
                 b = "Basic " + base64.b64encode((T.get("K-alice") + ":").encode()).decode()
                 tokrow("R-7", "K-alice", "/stac/collections", [200], "A", auth=b)
+                redirect_row(self.rep, "R-7r", "K-alice as Basic, GET /stac/collections :18101",
+                             req("GET", "/stac/collections", b, port=18101), 301)
             return
 
         def body():
@@ -979,9 +984,9 @@ class Run:
         try:
             kc("-n", "auth", "scale", "deploy/oauth2-proxy", "--replicas=0")
             kc("-n", "auth", "wait", "--for=delete", "pod", "-l", sel, "--timeout=60s", check=False)
-            r = req("GET", "/stac/collections", bearer(tok), timeout=10)
-            ok = (r.status == 500 or r.err is not None) and not (200 <= r.status < 300)
-            self.rep.row("X-3", "oauth2-proxy at 0, K-alice GET /stac/collections", "500 or 000, never 2xx", r.short(),
+            r = req("GET", "/stac/collections", bearer(tok), timeout=35)
+            ok = r.status == 500
+            self.rep.row("X-3", "oauth2-proxy at 0, K-alice GET /stac/collections", "500 within 35 s, never 2xx", r.short(),
                          "PASS" if ok else "FAIL")
         finally:
             kc("-n", "auth", "scale", "deploy/oauth2-proxy", "--replicas=1")
@@ -1044,13 +1049,12 @@ class Run:
         self.rep.row("E-2", "K-alice GET /tb-open/ (no annotation)", "200", r.short(), "PASS" if r.status == 200 else "FAIL")
         redirect_row(self.rep, "E-3", "anon GET /tb-open/ :18101", req("GET", "/tb-open/", port=18101), 301)
 
-        def auth_lines():
-            out = kc("-n", "auth", "logs", "deploy/oauth2-proxy", "--since=10m", check=False).stdout
-            return sum(1 for ln in out.splitlines() if "/oauth2/auth" in ln)
-        n0 = auth_lines()
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1))
+        time.sleep(2)   # nothing else is in flight: rows run one at a time
         req("GET", "/stac/collections", bearer(T.get("K-alice")))
         time.sleep(2)
-        n = auth_lines() - n0
+        out = kc("-n", "auth", "logs", "deploy/oauth2-proxy", f"--since-time={since}", check=False).stdout
+        n = sum(1 for ln in out.splitlines() if "/oauth2/auth" in ln)
         self.rep.row("E-4", "oauth2-proxy /oauth2/auth log lines for one K-alice GET /stac/collections", "2", str(n),
                      "PASS" if n == 2 else "FAIL")
 
