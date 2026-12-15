@@ -13,8 +13,6 @@ case "$KCFG" in
 esac
 API_SERVER="https://127.0.0.1:18160"
 ISSUER="http://keycloak.localtest.me:18180/realms/eoapi-test"
-KC_IMAGE="quay.io/keycloak/keycloak:26.8.2-2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
-CURL_IMAGE="curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40"
 export HELM_CACHE_HOME="$W/helm/cache" HELM_CONFIG_HOME="$W/helm/config" HELM_DATA_HOME="$W/helm/data"
 
 die() { echo "STOP: $*" >&2; exit 1; }

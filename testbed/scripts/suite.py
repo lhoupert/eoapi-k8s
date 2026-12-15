@@ -191,8 +191,8 @@ class Resp:
         return f"{self.status}{' +proxy' if self.proxy else ''}"
 
 
-def req(method, path, auth=None, port=18143, body=None, headers=None, host_header=None, timeout=20):
-    hdrs = {"Host": host_header or f"{HOST}:{port}", "Connection": "close"}
+def req(method, path, auth=None, port=18143, body=None, headers=None, timeout=20):
+    hdrs = {"Host": f"{HOST}:{port}", "Connection": "close"}
     if auth is not None:
         hdrs["Authorization"] = auth
     if body is not None and not isinstance(body, (bytes, str)):

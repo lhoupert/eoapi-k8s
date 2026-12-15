@@ -38,7 +38,7 @@ Fetched by `scripts/fetch-charts` into `.work/charts/` (no `helm repo add`, exce
 | `ghcr.io/stac-utils/pgstac-pypgstac` | v0.10.2 | `sha256:71bb2db9277df41bcd29e2f7e90a37ffb17f3c3b73266309b2dd29713d77b321` | eoapi chart |
 | `ghcr.io/developmentseed/stac-auth-proxy` | v1.4.0 | `sha256:65e367a6bfb2f148a44d5688b82d24f055b2f3cd95979824fe2ae31512a84889` | `values/proxy.yaml` |
 | `quay.io/oauth2-proxy/oauth2-proxy` | v7.15.6 | `sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048` | `values/oauth2-proxy.yaml` (page-sync) |
-| `quay.io/keycloak/keycloak` | 26.8.2-2 | `sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0` | `scripts/lib.sh` |
+| `quay.io/keycloak/keycloak` | 26.8.2-2 | `sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0` | `manifests/keycloak.yaml` |
 | `nginx` (echo backend `tb-echo`) | 1.29-alpine | `sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de` | `manifests/echo.yaml` |
 
 The full `image`/`imageID` list is in the evidence folder (`images-C3-ep.tsv`). The 0.18.1 + PGO + Traefik 43.0.0 pins of the earlier runs are in this file's git history.
