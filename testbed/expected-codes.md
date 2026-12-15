@@ -227,8 +227,8 @@ C0 and C1: n/a.
 | X-4 | NetworkPolicy. A pod in ns `probe` first resolves each Service name (must resolve), then calls the stac, raster, vector Services and the database Service `eoapi-db-rw` (5432), plus the proxy Service on C3, with `--connect-timeout 5` | n/a | curl exit 28 (connect timeout) each [p] | n/a | exit 28 each, including the proxy [f] | – |
 | X-4 | Positive control: the same image in ns `eoapi` (allowed by `allow-traefik-same-ns-cnpg`) calls the STAC Service at `/_mgmt/ping` | n/a | 200 | n/a | 200 | – |
 | X-4 | Same `probe` pod via Traefik's `websecure` Service port (443, `-k`) | n/a | 401 G | n/a | 401 G | – |
-| X-5 | CloudNativePG under the NetworkPolicy: at the end of the suite, at least 300 s after the policy was applied, Cluster `eoapi-db` condition Ready True, plus the operator signal fixed by N-1 | n/a | yes [f] | n/a | yes [f] | – |
-| N-1 | Red for X-5, run by hand once before the first scored X-5: the page's policy without the `cnpg-system` rule, at least 300 s. Record the Cluster's status, conditions and phase and the operator's log lines about the instance. The signal that differs from the green becomes X-5's operator check, through a dated entry here, before X-5 is scored | n/a | recorded | n/a | – | – |
+| X-5 | CloudNativePG under the NetworkPolicy: at the end of the suite, at least 300 s after the policy was applied, annotate Cluster `eoapi-db` (forces a reconcile) and wait 30 s. Then: phase `Cluster in healthy state`, condition Ready True, and 0 operator log lines `Failed to extract instance status` in those 30 s | n/a | yes [f] | n/a | yes [f] | – |
+| N-1 | Red for X-5, run by hand once before the first scored X-5: the page's policy without the `cnpg-system` rule, at least 300 s. Record the Cluster's status, conditions and phase and the operator's log lines about the instance. The signal that differs from the green becomes X-5's operator check, through a dated entry here, before X-5 is scored | n/a | recorded 2026-12-15 (below) | n/a | – | – |
 | H-1 | HSTS: anonymous GET `/stac/collections` on 18143 carries `Strict-Transport-Security: max-age=31536000; includeSubDomains` | 200 A with it | 401 G with it [f] | 200 with it | 401 G with it [f] | – |
 
 ## Entrypoint gate (variant `ep`, C1 and C3)
@@ -302,3 +302,10 @@ Each token is sent on GET `/stac/collections` and on the A-2 write, inside a K-a
   - X-3 waits 35 s and expects 500. Earlier runs mostly showed 000 because the suite stopped at 10 s, before Traefik's 30 s ForwardAuth timeout answered 500 (26 of 28 runs in `tb-proof`). The page now gives the same check.
   - X-5 could pass with the operator blocked. The new N-1 red fixes the operator signal before X-5 is scored.
   - The I-2 redirect check now accepts only the exact `to=:443`, and E-4 counts log lines from a fixed `--since-time`.
+- 2026-12-15 11:40 UTC, N-1 run on C1, develop (before any scored X-5):
+  - Evidence is in `~/DevDS/stac-auth-proxy-beyond-stac_2026-12-01/runs-2026-12-15-develop/` (`n1-red.log`, `n1-restore.log`).
+  - Green, under the page's policy: phase `Cluster in healthy state`, Ready True, and 0 warnings.
+  - Red, without the `cnpg-system` rule, after an annotation forced a reconcile: within 2 s the phase was `Instance Status Extraction Error: HTTP communication issue` and Ready went False. After 330 s the operator had logged `Failed to extract instance status from ready instances` 30 times.
+  - With the page's policy restored and a forced reconcile: healthy phase and Ready True within 30 s, and 0 warnings.
+  - This matches CloudNativePG 1.30.2 `internal/controller/cluster_controller.go:519-532`.
+  - X-5's check is fixed accordingly (above). It forces the reconcile itself, because the operator reconciles only on events.

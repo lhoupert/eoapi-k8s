@@ -1033,13 +1033,20 @@ class Run:
         if wait > 0:
             self.rep.note(f"- X-5: waiting {wait:.0f} s, so the policy is at least 300 s old")
             time.sleep(wait)
+        # The operator reconciles on events only: force one, so a blocked status poll shows (N-1).
+        kc("-n", "eoapi", "annotate", "clusters.postgresql.cnpg.io", "eoapi-db", f"tb/x5={int(time.time())}", "--overwrite")
+        time.sleep(30)
         cl = kjson("-n", "eoapi", "get", "clusters.postgresql.cnpg.io", "eoapi-db")
         st = cl.get("status", {})
         ready = [x.get("status") for x in st.get("conditions", []) if x.get("type") == "Ready"]
+        logs = kc("-n", "cnpg-system", "logs", "deploy/cnpg-cloudnative-pg", "--since=30s", check=False).stdout
+        warn = sum(1 for ln in logs.splitlines() if "Failed to extract instance status" in ln)
         age = time.time() - t_np
-        self.rep.row("X-5", "CNPG Cluster eoapi-db under the policy", "Ready True, policy >= 300 s old",
-                     f"Ready={ready} phase={st.get('phase')!r} policy age {age:.0f} s",
-                     "PASS" if ready == ["True"] and age >= 300 else "FAIL")
+        ok = ready == ["True"] and st.get("phase") == "Cluster in healthy state" and warn == 0 and age >= 300
+        self.rep.row("X-5", "CNPG Cluster eoapi-db under the policy, after a forced reconcile",
+                     "healthy phase, Ready True, 0 status-extraction warnings, policy >= 300 s old",
+                     f"phase={st.get('phase')!r} Ready={ready} warnings={warn} policy age {age:.0f} s",
+                     "PASS" if ok else "FAIL")
 
     def rows_E(self):
         T = self.tok
